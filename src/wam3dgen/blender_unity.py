@@ -2,7 +2,11 @@
 
 Invoked as:  blender -b --factory-startup --python blender_unity.py -- job.json
 
-Job keys: obj, texture, out_dir, name, height, max_faces, formats, preview, front_axis
+Job keys: obj, texture, out_dir, name, height, max_faces, formats, preview, front_axis,
+          smooth, rebake, texture_size
+
+With `rebake` (default on) the decimated mesh gets a clean new UV layout and its
+albedo + tangent-space normal map are baked from the full-detail mesh in Cycles.
 """
 
 import json
@@ -94,10 +98,130 @@ def cleanup(obj):
         p.use_smooth = True
 
 
+def smooth(obj, iterations):
+    """Take the marching-cubes 'stair step' noise off without losing the shape."""
+    if iterations <= 0:
+        return
+    mod = obj.modifiers.new("Smooth", "LAPLACIANSMOOTH")
+    mod.iterations = iterations
+    mod.lambda_factor = 0.5
+    mod.use_volume_preserve = True
+    mod.use_normalized = True
+    bpy.context.view_layer.objects.active = obj
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    log(f"Smoothed ({iterations} iterations)")
+
+
+def duplicate(obj, name):
+    dup = obj.copy()
+    dup.data = obj.data.copy()
+    dup.name = name
+    bpy.context.scene.collection.objects.link(dup)
+    return dup
+
+
+def unwrap(obj):
+    """Fresh, compact UV layout for the low-poly mesh.
+
+    Smart UV Project on a noisy scanned-looking surface shatters into thousands
+    of tiny islands. So we unwrap a heavily smoothed copy (same topology, calm
+    normals -> large islands) and copy its UVs back loop-for-loop.
+    """
+    me = obj.data
+    while me.uv_layers:
+        me.uv_layers.remove(me.uv_layers[0])
+    me.uv_layers.new(name="UVMap")
+    tmp = duplicate(obj, "uv_tmp")
+    mod = tmp.modifiers.new("Relax", "SMOOTH")
+    mod.factor = 1.0
+    mod.iterations = 40
+    bpy.ops.object.select_all(action="DESELECT")
+    tmp.select_set(True)
+    bpy.context.view_layer.objects.active = tmp
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.004,
+                             area_weight=0.0, scale_to_bounds=True)
+    try:  # tighter packing where available
+        bpy.ops.uv.pack_islands(margin=0.004, rotate=True)
+    except Exception:
+        pass
+    bpy.ops.object.mode_set(mode="OBJECT")
+    src, dst = tmp.data.uv_layers[0].data, me.uv_layers[0].data
+    uvs = [0.0] * (len(src) * 2)
+    src.foreach_get("uv", uvs)
+    dst.foreach_set("uv", uvs)
+    bpy.data.objects.remove(tmp, do_unlink=True)
+    log("Unwrapped low-poly UVs")
+
+
+def bake_maps(high, low, out_dir, name, res):
+    """Bake albedo and tangent normals from `high` onto `low` (Cycles, CPU)."""
+    scene = bpy.context.scene
+    try:
+        scene.render.engine = "CYCLES"
+    except TypeError as e:
+        raise RuntimeError(f"Cycles not available: {e}")
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 4
+    bake = scene.render.bake
+    bake.use_selected_to_active = True
+    bake.use_cage = False
+    dims = high.dimensions
+    size = max(dims)
+    bake.cage_extrusion = size * 0.01
+    bake.max_ray_distance = size * 0.03
+    bake.margin = max(4, res // 256)
+
+    mat = bpy.data.materials.new(f"Bake_{name}")
+    mat.use_nodes = True
+    low.data.materials.clear()
+    low.data.materials.append(mat)
+    nt = mat.node_tree
+    paths = {}
+    for kind, colorspace in (("albedo", "sRGB"), ("normal", "Non-Color")):
+        img = bpy.data.images.new(f"{name}_{kind}", res, res, alpha=False,
+                                  float_buffer=(kind == "normal"))
+        img.colorspace_settings.name = colorspace
+        node = nt.nodes.new("ShaderNodeTexImage")
+        node.image = img
+        for n in nt.nodes:
+            n.select = False
+        node.select = True
+        nt.nodes.active = node
+        bpy.ops.object.select_all(action="DESELECT")
+        high.select_set(True)
+        low.select_set(True)
+        bpy.context.view_layer.objects.active = low
+        if kind == "albedo":
+            bake.use_pass_direct = bake.use_pass_indirect = False
+            bake.use_pass_color = True
+            bpy.ops.object.bake(type="DIFFUSE", pass_filter={"COLOR"}, use_clear=True, margin=bake.margin)
+        else:
+            bake.normal_space = "TANGENT"
+            bpy.ops.object.bake(type="NORMAL", use_clear=True, margin=bake.margin)
+        p = os.path.join(out_dir, f"{name}_{kind}.png")
+        img.filepath_raw = p
+        img.file_format = "PNG"
+        if kind == "normal":
+            # 16-bit avoids banding on smooth curvature.
+            scene.render.image_settings.color_depth = "16"
+            img.save_render(p, scene=scene)
+            scene.render.image_settings.color_depth = "8"
+        else:
+            img.save()
+        paths[kind] = p
+        log(f"Baked {kind} {res}px")
+    bpy.data.materials.remove(mat)
+    return paths
+
+
 def decimate(obj, max_faces):
     n = len(obj.data.polygons)
     if not max_faces or n <= max_faces:
         return
+    bpy.context.view_layer.objects.active = obj
     mod = obj.modifiers.new("Decimate", "DECIMATE")
     mod.decimate_type = "COLLAPSE"
     mod.ratio = max_faces / n
@@ -122,19 +246,30 @@ def normalize(obj, height):
     log(f"Size (m): width {d.x:.3f}  depth {d.y:.3f}  height {d.z:.3f}")
 
 
-def make_material(obj, tex_path, name):
+def make_material(obj, tex_path, name, normal_path=None):
     mat = bpy.data.materials.new(f"M_{name}")
     mat.use_nodes = True
     nt = mat.node_tree
-    bsdf = nt.nodes.get("Principled BSDF")
-    bsdf.inputs["Roughness"].default_value = 0.8
+    bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
+    # Lighting is already painted into the colours: keep the surface matte.
+    bsdf.inputs["Roughness"].default_value = 1.0
     if "Specular IOR Level" in bsdf.inputs:
-        bsdf.inputs["Specular IOR Level"].default_value = 0.2
+        bsdf.inputs["Specular IOR Level"].default_value = 0.0
     tex = nt.nodes.new("ShaderNodeTexImage")
-    tex.image = bpy.data.images.load(tex_path)
+    tex.image = bpy.data.images.load(tex_path, check_existing=True)
     tex.image.name = os.path.basename(tex_path)
     tex.location = (-400, 200)
     nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    if normal_path:
+        ntex = nt.nodes.new("ShaderNodeTexImage")
+        ntex.image = bpy.data.images.load(normal_path, check_existing=True)
+        ntex.image.name = os.path.basename(normal_path)
+        ntex.image.colorspace_settings.name = "Non-Color"
+        ntex.location = (-600, -200)
+        nmap = nt.nodes.new("ShaderNodeNormalMap")
+        nmap.location = (-250, -200)
+        nt.links.new(ntex.outputs["Color"], nmap.inputs["Color"])
+        nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
     obj.data.materials.clear()
     obj.data.materials.append(mat)
 
@@ -171,6 +306,7 @@ def export(obj, out_dir, name, formats):
         bpy.ops.wm.obj_export(filepath=p, export_selected_objects=True, forward_axis="NEGATIVE_Z", up_axis="Y", path_mode="STRIP")
         paths["obj"] = p
     blend = os.path.join(out_dir, f"{name}.blend")
+    bpy.context.preferences.filepaths.save_version = 0  # no .blend1 backups
     bpy.ops.wm.save_as_mainfile(filepath=blend, compress=True)
     paths["blend"] = blend
     return paths
@@ -182,6 +318,7 @@ def render_preview(obj, out_png):
     scene.render.engine = "BLENDER_WORKBENCH"
     scene.display.shading.light = "STUDIO"
     scene.display.shading.color_type = "TEXTURE"
+    scene.display.shading.show_specular_highlight = False  # material is matte
     scene.render.resolution_x = scene.render.resolution_y = 512
     scene.render.film_transparent = False
     world = bpy.data.worlds.new("W")
@@ -214,9 +351,29 @@ def main():
     log(f"Imported {len(obj.data.polygons)} faces")
     orient(obj, job.get("front_axis", "+x"))
     cleanup(obj)
-    decimate(obj, job.get("max_faces", 20000))
+    smooth(obj, int(job.get("smooth", 2)))
+    name = job["name"]
+    n_before = len(obj.data.polygons)
+    max_faces = job.get("max_faces", 20000)
+    rebake = job.get("rebake", True) and max_faces and n_before > max_faces
+    normal_path = None
+    if rebake:
+        high = obj
+        make_material(high, job["texture"], name + "_src")
+        obj = duplicate(high, name)
+        decimate(obj, max_faces)
+        unwrap(obj)
+        maps = bake_maps(high, obj, job["out_dir"], name, int(job.get("texture_size", 2048)))
+        bpy.data.objects.remove(high, do_unlink=True)
+        texture, normal_path = maps["albedo"], maps["normal"]
+    else:
+        decimate(obj, max_faces)
+        texture = os.path.join(job["out_dir"], f"{name}_albedo.png")
+        if os.path.abspath(job["texture"]) != os.path.abspath(texture):
+            import shutil
+            shutil.copy2(job["texture"], texture)  # must sit next to the FBX
     normalize(obj, float(job.get("height", 1.0)))
-    make_material(obj, job["texture"], job["name"])
+    make_material(obj, texture, name, normal_path)
     paths = export(obj, job["out_dir"], job["name"], job.get("formats", ["fbx"]))
     if job.get("preview"):
         paths["preview"] = render_preview(obj, os.path.join(job["out_dir"], f"{job['name']}_preview.png"))

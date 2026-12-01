@@ -45,9 +45,18 @@ def expand_inputs(items: list[str]) -> list[Path]:
             out.append(p)
         else:
             sys.exit(f"Input not found: {item}")
+    # "<name>_back.png" files are back views for "<name>.png", not assets of their own.
+    out = [f for f in out if not f.stem.lower().endswith("_back")]
     if not out:
         sys.exit("No input images.")
     return out
+
+
+def find_back(img: Path) -> Path | None:
+    for f in img.parent.iterdir():
+        if f.suffix.lower() in IMAGE_EXTS and f.stem.lower() == img.stem.lower() + "_back":
+            return f
+    return None
 
 
 def safe_name(stem: str) -> str:
@@ -94,7 +103,14 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--no-rembg", action="store_true", help="input already has a transparent/clean background")
     ap.add_argument("--foreground-ratio", type=float, default=0.85)
     ap.add_argument("--mc-resolution", type=int, default=256, help="mesh detail grid (default 256)")
-    ap.add_argument("--texture-size", type=int, default=1024, help="texture px (default 1024)")
+    ap.add_argument("--texture-size", type=int, default=2048, help="final texture px (default 2048)")
+    ap.add_argument("--back", type=Path, help="back-view image to paint the back with (single input only; "
+                    "otherwise '<name>_back.png' next to the input is used automatically)")
+    ap.add_argument("--no-project", action="store_true",
+                    help="use only TripoSR's blurry colours (skip painting the source image on)")
+    ap.add_argument("--smooth", type=int, default=2, help="smoothing iterations before decimation (0 = off)")
+    ap.add_argument("--no-rebake", action="store_true",
+                    help="keep TripoSR's UVs; skip the clean re-unwrap and albedo/normal-map bake")
     ap.add_argument("--chunk-size", type=int, default=4096, help="lower if you run out of VRAM")
     ap.add_argument("--device", default="auto", help="auto, cuda:0 or cpu")
     ap.add_argument("--preview", action="store_true", help="render front/side/back preview PNGs")
@@ -104,6 +120,10 @@ def main(argv: list[str] | None = None) -> None:
     images = expand_inputs(args.inputs)
     if args.name and len(images) > 1:
         sys.exit("--name only works with a single input image.")
+    if args.back and len(images) > 1:
+        sys.exit("--back only works with a single input image.")
+    if args.back and not args.back.is_file():
+        sys.exit(f"Back image not found: {args.back}")
     formats = [f.strip().lower() for f in args.formats.split(",") if f.strip()]
     blender = find_blender(args.blender)
     out_root = Path(args.output).resolve()
@@ -111,7 +131,7 @@ def main(argv: list[str] | None = None) -> None:
     gen = Generator(GenSettings(
         remove_bg=not args.no_rembg, foreground_ratio=args.foreground_ratio,
         mc_resolution=args.mc_resolution, texture_size=args.texture_size,
-        chunk_size=args.chunk_size, device=args.device,
+        chunk_size=args.chunk_size, device=args.device, project=not args.no_project,
     ))
 
     failures = 0
@@ -120,18 +140,29 @@ def main(argv: list[str] | None = None) -> None:
         out_dir = out_root / name
         print(f"\n=== {img.name} -> {out_dir}")
         try:
-            obj, tex = gen.run(img, out_dir / "work", name)
-            # Final texture lives next to the exported models.
+            back = args.back or find_back(img)
+            if back is not None:
+                print(f"[wam3dgen] Back view: {back.name}")
+            obj, tex = gen.run(img, out_dir / "work", name, back_path=back)
             final_tex = out_dir / f"{name}_albedo.png"
-            shutil.copy2(tex, final_tex)
+            stale_normal = out_dir / f"{name}_normal.png"
+            if stale_normal.exists():
+                stale_normal.unlink()
+            if args.no_rebake:
+                # Texture must sit next to the exported models.
+                shutil.copy2(tex, final_tex)
             job = {
-                "obj": str(obj), "texture": str(final_tex), "out_dir": str(out_dir),
-                "name": name, "height": args.height, "max_faces": args.max_faces,
-                "formats": formats, "preview": args.preview, "front_axis": args.front,
+                "obj": str(obj), "texture": str(final_tex if args.no_rebake else tex),
+                "out_dir": str(out_dir), "name": name, "height": args.height,
+                "max_faces": args.max_faces, "formats": formats, "preview": args.preview,
+                "front_axis": args.front, "smooth": args.smooth, "rebake": not args.no_rebake,
+                "texture_size": args.texture_size,
             }
             paths = run_blender(blender, job, out_dir / "work" / "job.json")
             if args.unity_project:
                 files = [Path(paths[f]) for f in formats if f in paths] + [final_tex]
+                if stale_normal.exists():
+                    files.append(stale_normal)
                 dest = copy_to_unity(args.unity_project, name, files)
                 print(f"[wam3dgen] Copied to Unity: {dest}")
             print(f"[wam3dgen] OK: {out_dir}")

@@ -6,12 +6,12 @@ wam3dgen builds the whole 3D model from **one single image**, so everything it k
 
 1. **Background removal** (rembg) cuts the object out, then recentres it to fill about 85% of a square frame.
 2. **TripoSR** guesses the full 3D shape, including the sides and back it cannot see.
-3. **Texture bake** paints the colours from the image onto the mesh (1024 px by default).
-4. **Blender cleanup** removes stray fragments, reduces the mesh to 20,000 faces, scales it to real size, puts the origin at the feet, and exports FBX/GLB for Unity.
+3. **Texture** — TripoSR's own (blurry) colours are baked first, then the sharp input image is **projected** onto every surface it can see. An optional back-view image (`<name>_back.png`) is projected onto the back the same way.
+4. **Blender cleanup** removes stray fragments, smooths the surface, reduces the mesh to 20,000 faces with a clean UV layout, bakes a 2048 px albedo and normal map from the detailed mesh, scales it to real size, puts the origin at the feet, and exports FBX/GLB for Unity.
 
 What this means for the image:
 
-- **What you show is what you get.** Visible surfaces come out sharp; hidden ones (the back, under the arms, the soles) are guesses and come out blurrier.
+- **What you show is what you get.** Visible surfaces get the image's own pixels, so they're as sharp as your art. Hidden ones (the back, under the arms, the soles) are guesses and come out blurrier, unless you also supply a back view (see below).
 - **Lighting gets baked into the colours.** Shadows, highlights and glow in the image become permanent paint on the model, so the image should look like flat, evenly lit colour.
 - **The silhouette drives the shape.** A clean, readable outline with gaps between parts (arms away from the body, legs apart) gives clean geometry. Overlapping parts fuse together.
 - **One object per image.** Anything else in the frame (floor, props, a second character) gets fused into the mesh.
@@ -36,7 +36,7 @@ Every image should meet all of these. The "Why" column is what goes wrong if it 
 | Clutter | No text, logos, UI, frames, watermarks, extra props, or a second view of the subject | Anything in the frame becomes part of the mesh |
 | Effects | No motion blur, no depth-of-field blur, no grain, no particles | Blur makes soft, lumpy geometry |
 
-TripoSR can't produce a rig, separate parts, or PBR maps (metal, roughness, normal). You get **one mesh with one colour texture**. Characters are rigged afterwards (Mixamo is free), and materials are tuned in Unity.
+wam3dgen can't produce a rig, separate parts, or metal/roughness maps. You get **one mesh with a colour texture and a normal map**. Characters are rigged afterwards (Mixamo is free), and materials are tuned in Unity.
 
 ## Camera angle by asset type
 
@@ -196,3 +196,14 @@ Useful flags if the result isn't right:
 | Blurry texture | `--texture-size 2048` |
 | Out of GPU memory | `--chunk-size 2048` |
 | Background removal ate part of the object | Make the background pure white, or supply a transparent PNG and use `--no-rembg` |
+
+## Back view (optional, recommended for characters)
+
+Generate a second image of the same subject from directly behind and save it next to the front image as `<name>_back.png` (for example `ranger.png` + `ranger_back.png`). wam3dgen picks it up automatically and paints it onto the back of the model. It doesn't change the shape. Attach the front image in Gemini and use:
+
+```text
+The exact same character as in the attached image, seen from directly behind (back view, rotated 180 degrees), identical outfit, colours, proportions and A-pose, same scale and framing, the entire character fully visible and centred filling about 85% of a square 1:1 frame.
+Plain solid pure white background, no floor, no shadow. Soft, even, diffuse studio lighting; no rim light, no glow. Same rendering style. No text, no extra objects, sharp focus.
+```
+
+The front and back must match in pose and proportions. Small framing differences are fine, because wam3dgen rescales the back image to the model's silhouette.

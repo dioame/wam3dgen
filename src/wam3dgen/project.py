@@ -203,7 +203,7 @@ def _view_weights(view: View, ctx, V, F, P, Nt, log):
     H, W = img.shape[:2]
     alpha = img[..., 3] > 0.5
     # Shave the cut-out edge so background fringe doesn't get painted on.
-    core = binary_erosion(alpha, iterations=max(2, round(H / 300)))
+    core = binary_erosion(alpha, iterations=max(1, round(min(H, W) / 450)))
     if view.fit_bbox:
         # Map the image's silhouette box onto the mesh's silhouette box as seen
         # from this camera (the back image is drawn separately, so its framing
@@ -249,8 +249,130 @@ def _fill_empty(tex, mask):
     return tex[iy, ix]
 
 
+def _centerline_profile(mask: np.ndarray, n: int = 64) -> np.ndarray:
+    _, _, y0, y1 = _bbox(mask)
+    c = np.zeros(n)
+    for k, t in enumerate(np.linspace(0.05, 0.98, n)):
+        xs = np.where(mask[int(round(y0 + t * (y1 - y0)))])[0]
+        c[k] = (xs.min() + xs.max()) / 2.0 if len(xs) else (c[k - 1] if k else 0.0)
+    return (c - c.mean()) / (c.std() + 1e-6)
+
+
+def _orient_side_right(side_rgba: np.ndarray, sil_m90: np.ndarray, log) -> np.ndarray:
+    """Ensure the side view faces image-right (+X in the -90 deg camera)."""
+    alpha = side_rgba[..., 3] > 0.5
+    pm = _centerline_profile(sil_m90)
+    pr = float(pm @ _centerline_profile(alpha))
+    pl = float(pm @ _centerline_profile(alpha[:, ::-1]))
+    if pl > pr:
+        log("side view faces left -> flipped for -90 deg right-flank camera")
+        return side_rgba[:, ::-1].copy()
+    return side_rgba
+
+
+def _side_body_alpha(alpha: np.ndarray) -> np.ndarray:
+    """Drop a rear-sweeping tail (image-left of the legs) so row spans track the body."""
+    from scipy.ndimage import label
+
+    _, _, y0, y1 = _bbox(alpha)
+    h = max(1, y1 - y0)
+    torso_rows = [int(round(y0 + t * h)) for t in np.linspace(0.30, 0.48, 24)]
+    backs, widths = [], []
+    for r in torso_rows:
+        xs = np.where(alpha[r])[0]
+        if len(xs):
+            backs.append(float(xs.min()))
+            widths.append(float(xs.max() - xs.min()))
+    if not backs:
+        return alpha
+    torso_back = float(np.median(backs))
+    torso_w = max(8.0, float(np.median(widths)))
+
+    out = alpha.copy()
+    r_hip = int(round(y0 + 0.45 * h))
+    min_x = int(round(torso_back - 0.12 * torso_w))
+    keep_x = torso_back + 0.15 * torso_w
+    for r in range(r_hip, y1 + 1):
+        row = out[r]
+        if not row.any():
+            continue
+        rlab, rn = label(row)
+        if rn > 1:
+            for cid in range(1, rn + 1):
+                cxs = np.where(rlab == cid)[0]
+                if cxs.max() < keep_x:
+                    row[rlab == cid] = False
+        if min_x > 0:
+            row[:min_x] = False
+    return out
+
+
+def _side_weights(img_rgba: np.ndarray, body_alpha: np.ndarray, az_deg: float,
+                  ctx, V, F, P, Nt):
+    """Row-aligned flank projection for -90 deg (right) or +90 deg (left)."""
+    from scipy.ndimage import binary_erosion, gaussian_filter1d
+
+    cam = _camera(az_deg)
+    depth = _depth_map(ctx, V, F, cam, DEPTH_RES)
+    body_v = ~((V[:, 0] < -0.13) & (V[:, 2] < 0.05))
+    depth_body = _depth_map(ctx, V, F[body_v[F].all(axis=1)], cam, DEPTH_RES)
+
+    xn, yn, z = _project(P, cam)
+    dx = np.clip(((xn + 1) / 2 * DEPTH_RES).astype(int), 0, DEPTH_RES - 1)
+    dy = np.clip(((1 - yn) / 2 * DEPTH_RES).astype(int), 0, DEPTH_RES - 1)
+    visible = z <= depth[dy, dx] + 0.012
+
+    to_cam = cam[0] - P
+    to_cam /= np.linalg.norm(to_cam, axis=1, keepdims=True)
+    facing = np.einsum("ij,ij->i", Nt, to_cam)
+    not_tail = ~((P[:, 0] < -0.13) & (P[:, 2] < 0.05))
+    w = _smoothstep(0.15, 0.55, facing) * visible * not_tail
+
+    H, W = img_rgba.shape[:2]
+    core = binary_erosion(body_alpha, iterations=max(1, round(min(H, W) / 450)))
+
+    sil_m = np.isfinite(depth_body)
+    _, _, my0, my1 = _bbox(sil_m)
+    _, _, iy0, iy1 = _bbox(body_alpha)
+
+    n_bands = 256
+    t_grid = np.linspace(0.0, 1.0, n_bands)
+    m_lo, m_hi = np.zeros(n_bands), np.zeros(n_bands)
+    i_lo, i_hi = np.zeros(n_bands), np.zeros(n_bands)
+    for k, t in enumerate(t_grid):
+        rm = int(np.clip(round(my0 + t * (my1 - my0)), 0, DEPTH_RES - 1))
+        ri = int(np.clip(round(iy0 + t * (iy1 - iy0)), 0, H - 1))
+        mxr = np.where(sil_m[rm])[0]
+        ixr = np.where(body_alpha[ri])[0]
+        m_lo[k], m_hi[k] = (mxr.min(), mxr.max()) if len(mxr) else (
+            (m_lo[k - 1], m_hi[k - 1]) if k else (450, 600)
+        )
+        i_lo[k], i_hi[k] = (ixr.min(), ixr.max()) if len(ixr) else (
+            (i_lo[k - 1], i_hi[k - 1]) if k else (W * 0.35, W * 0.65)
+        )
+
+    m_lo, m_hi = gaussian_filter1d(m_lo, sigma=10), gaussian_filter1d(m_hi, sigma=10)
+    i_lo, i_hi = gaussian_filter1d(i_lo, sigma=10), gaussian_filter1d(i_hi, sigma=10)
+
+    my_f = (1 - yn) / 2 * DEPTH_RES
+    mx_f = (xn + 1) / 2 * DEPTH_RES
+    t_pt = np.clip((my_f - my0) / max(1, my1 - my0), 0.0, 1.0)
+    py = iy0 + t_pt * (iy1 - iy0) - 0.5
+
+    mlo_p, mhi_p = np.interp(t_pt, t_grid, m_lo), np.interp(t_pt, t_grid, m_hi)
+    ilo_p, ihi_p = np.interp(t_pt, t_grid, i_lo), np.interp(t_pt, t_grid, i_hi)
+    u_span = (mx_f - mlo_p) / np.maximum(mhi_p - mlo_p, 8.0)
+    px = ilo_p + u_span * (ihi_p - ilo_p) - 0.5
+
+    inside = core[np.clip(py.round().astype(int), 0, H - 1), np.clip(px.round().astype(int), 0, W - 1)]
+    inside &= (u_span >= -0.02) & (u_span <= 1.02)
+    w = w * inside
+    return _bilinear(img_rgba[..., :3], px, py), w
+
+
 def project_texture(obj_path: Path, tripo_tex: Path, front: Image.Image,
-                    back: Image.Image | None, out_path: Path, res: int, log=print) -> Path:
+                    back: Image.Image | None, out_path: Path, res: int,
+                    side: Image.Image | None = None, log=print) -> Path:
     import moderngl
 
     V, F, UV, N = _load_obj(obj_path)
@@ -274,17 +396,42 @@ def project_texture(obj_path: Path, tripo_tex: Path, front: Image.Image,
             cols.append(c)
             ws.append(w)
             log(f"view {v.azimuth_deg:.0f} deg: covers {(w > 0.5).mean() * 100:.0f}% of the surface")
+
+        side_pair = None
+        if side is not None:
+            s_rgba = np.asarray(side.convert("RGBA")).astype(np.float64) / 255.0
+            body_v = ~((V[:, 0] < -0.13) & (V[:, 2] < 0.05))
+            sil_m90 = np.isfinite(_depth_map(ctx, V, F[body_v[F].all(axis=1)], _camera(-90.0), 512))
+            s_r = _orient_side_right(s_rgba, sil_m90, log)
+            b_r = _side_body_alpha(s_r[..., 3] > 0.5)
+            c_sr, w_sr = _side_weights(s_r, b_r, -90.0, ctx, V, F, P, Nt)
+            c_sl, w_sl = _side_weights(s_r[:, ::-1], b_r[:, ::-1], 90.0, ctx, V, F, P, Nt)
+            side_pair = (c_sr, w_sr, c_sl, w_sl)
+            log(f"views +-90 deg: cover {((w_sr + w_sl) > 0.5).mean() * 100:.0f}% of the surface")
     finally:
         ctx.release()
 
     W = np.stack(ws, 1)
     C = np.stack(cols, 1)
     wsum = W.sum(1)
-    proj = (C * W[..., None]).sum(1) / np.maximum(wsum, 1e-6)[:, None]
+    fb_col = (C * W[..., None]).sum(1) / np.maximum(wsum, 1e-6)[:, None]
+    fb_alpha = np.clip(wsum, 0, 1)
+
+    if side_pair is not None:
+        c_sr, w_sr, c_sl, w_sl = side_pair
+        w_side = w_sr + w_sl
+        side_col = (c_sr * w_sr[:, None] + c_sl * w_sl[:, None]) / np.maximum(w_side, 1e-6)[:, None]
+        side_alpha = np.clip(w_side, 0, 1) * (1.0 - fb_alpha)
+        total_alpha = fb_alpha + side_alpha
+        proj = (fb_col * fb_alpha[:, None] + side_col * side_alpha[:, None]) / np.maximum(total_alpha, 1e-6)[:, None]
+    else:
+        total_alpha = fb_alpha
+        proj = fb_col
+
     # TripoSR's colours are duller than the source; match them to the projected
     # colours on the front so unseen areas blend in.
-    tri = _color_match(tri, proj, ws[0])
-    a = np.clip(wsum, 0, 1)[:, None]
+    tri = _color_match(tri, fb_col, ws[0])
+    a = np.clip(total_alpha, 0, 1)[:, None]
     final = proj * a + tri * (1 - a)
 
     tex = np.zeros((res, res, 3))

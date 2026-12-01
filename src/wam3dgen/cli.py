@@ -45,16 +45,17 @@ def expand_inputs(items: list[str]) -> list[Path]:
             out.append(p)
         else:
             sys.exit(f"Input not found: {item}")
-    # "<name>_back.png" files are back views for "<name>.png", not assets of their own.
-    out = [f for f in out if not f.stem.lower().endswith("_back")]
+    # "<name>_back.png" / "<name>_side.png" files are auxiliary views, not assets of their own.
+    out = [f for f in out if not f.stem.lower().endswith(("_back", "_side"))]
     if not out:
         sys.exit("No input images.")
     return out
 
 
-def find_back(img: Path) -> Path | None:
+def find_view(img: Path, suffix: str) -> Path | None:
+    target = img.stem.lower() + suffix
     for f in img.parent.iterdir():
-        if f.suffix.lower() in IMAGE_EXTS and f.stem.lower() == img.stem.lower() + "_back":
+        if f.suffix.lower() in IMAGE_EXTS and f.stem.lower() == target:
             return f
     return None
 
@@ -106,6 +107,14 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--texture-size", type=int, default=2048, help="final texture px (default 2048)")
     ap.add_argument("--back", type=Path, help="back-view image to paint the back with (single input only; "
                     "otherwise '<name>_back.png' next to the input is used automatically)")
+    ap.add_argument("--side", type=Path, help="side-profile image to paint both flanks with (single input only; "
+                    "otherwise '<name>_side.png' next to the input or a 3-view turnaround sheet is used)")
+    ap.add_argument("--no-split", action="store_true",
+                    help="don't auto-split multi-view (front/side/back) turnaround sheets")
+    ap.add_argument("--strip-thin", type=int, default=0, metavar="PX",
+                    help="remove strokes thinner than ~2*PX px from the cut-out (outline/web overlays; 0 = off)")
+    ap.add_argument("--keep-bg-holes", action="store_true",
+                    help="don't remove background-coloured gaps inside the cut-out")
     ap.add_argument("--no-project", action="store_true",
                     help="use only TripoSR's blurry colours (skip painting the source image on)")
     ap.add_argument("--smooth", type=int, default=2, help="smoothing iterations before decimation (0 = off)")
@@ -124,6 +133,10 @@ def main(argv: list[str] | None = None) -> None:
         sys.exit("--back only works with a single input image.")
     if args.back and not args.back.is_file():
         sys.exit(f"Back image not found: {args.back}")
+    if args.side and len(images) > 1:
+        sys.exit("--side only works with a single input image.")
+    if args.side and not args.side.is_file():
+        sys.exit(f"Side image not found: {args.side}")
     formats = [f.strip().lower() for f in args.formats.split(",") if f.strip()]
     blender = find_blender(args.blender)
     out_root = Path(args.output).resolve()
@@ -132,6 +145,8 @@ def main(argv: list[str] | None = None) -> None:
         remove_bg=not args.no_rembg, foreground_ratio=args.foreground_ratio,
         mc_resolution=args.mc_resolution, texture_size=args.texture_size,
         chunk_size=args.chunk_size, device=args.device, project=not args.no_project,
+        fill_bg_holes=not args.keep_bg_holes, strip_thin=args.strip_thin,
+        auto_split=not args.no_split,
     ))
 
     failures = 0
@@ -140,10 +155,13 @@ def main(argv: list[str] | None = None) -> None:
         out_dir = out_root / name
         print(f"\n=== {img.name} -> {out_dir}")
         try:
-            back = args.back or find_back(img)
+            back = args.back or find_view(img, "_back")
+            side = args.side or find_view(img, "_side")
             if back is not None:
                 print(f"[wam3dgen] Back view: {back.name}")
-            obj, tex = gen.run(img, out_dir / "work", name, back_path=back)
+            if side is not None:
+                print(f"[wam3dgen] Side view: {side.name}")
+            obj, tex = gen.run(img, out_dir / "work", name, back_path=back, side_path=side)
             final_tex = out_dir / f"{name}_albedo.png"
             stale_normal = out_dir / f"{name}_normal.png"
             if stale_normal.exists():

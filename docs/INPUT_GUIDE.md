@@ -192,14 +192,15 @@ Useful flags if the result isn't right:
 | Problem | Fix |
 | --- | --- |
 | Model faces the wrong way in Unity | `--front -x`, `+y` or `-y` |
-| Too blocky / not enough detail | `--mc-resolution 320` and `--max-faces 40000` |
-| Blurry texture | `--texture-size 2048` |
+| Too blocky / thin horns or spikes melted | `--mc-resolution 320 --smooth 1 --max-faces 30000` |
+| Blurry fine details on intricate armour | `--texture-size 4096` (CPU/GL only; TripoSR's GPU bake stays at 1024) |
+| Mottled blur on the left/right flanks | Add `<name>_side.png` (or `--side PATH`) or feed a clean 3-view (`front \| side \| back`) sheet |
 | Out of GPU memory | `--chunk-size 2048` |
-| Background removal ate part of the object | Make the background pure white, or supply a transparent PNG and use `--no-rembg` |
+| Background removal ate part of the object | Uniform near-black (`#000000`) studio backgrounds are matted directly; otherwise use pure white, pass `--keep-bg-holes`, or supply a transparent PNG with `--no-rembg` |
 
-## Back view (optional, recommended for characters)
+## Back & side views, and turnaround sheets (optional, recommended for characters)
 
-Generate a second image of the same subject from directly behind and save it next to the front image as `<name>_back.png` (for example `ranger.png` + `ranger_back.png`). wam3dgen picks it up automatically and paints it onto the back of the model. It doesn't change the shape. Attach the front image in Gemini and use:
+Generate a second image of the same subject from directly behind and save it next to the front image as `<name>_back.png` (for example `ranger.png` + `ranger_back.png`). You can also add a side profile as `<name>_side.png` (or pass `--side`) to paint both `±90°` flanks, and 2-view (`front | back`) or 3-view (`front | side | back`) turnaround sheets on a clean uniform background are split and projected automatically (pass `--no-split` to disable). Attach the front image in Gemini and use:
 
 ```text
 The exact same character as in the attached image, seen from directly behind (back view, rotated 180 degrees), identical outfit, colours, proportions and A-pose, same scale and framing, the entire character fully visible and centred filling about 85% of a square 1:1 frame.

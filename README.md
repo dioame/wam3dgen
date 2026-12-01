@@ -6,23 +6,29 @@ Turn a single 2D image into a Unity-ready 3D asset.
 - **Cleanup, bake and export:** Blender 5.3, headless.
 - **Output:** one 20k-face mesh, a 2048 px albedo texture and a 2048 px normal map, in metres, Y-up, facing Unity +Z, origin at the bottom centre.
 
+![2D input vs 3D output: Dark Pendukz](docs/images/dark_pendukz_compare.jpg)
+
+*One Gemini image in, one game-ready model out: 20k faces, 2048 px albedo + normal map, about 2 minutes on a 4 GB laptop GPU. The back is TripoSR's guess; add a back-view image to paint it properly.*
+
 How to make good input images (angles, lighting, Gemini prompts): **[docs/INPUT_GUIDE.md](docs/INPUT_GUIDE.md)**.
 Working on this repo with an AI agent (Claude, Codex, Cursor, Copilot, Gemini…)? Read **[AGENTS.md](AGENTS.md)**.
 
 ## Pipeline
 
 ```
- input/<name>.png ─┐                       (optional) input/<name>_back.png ─┐
-                   ▼                                                         │
- 1. CUT OUT        rembg removes the background, recentres to 85% of frame   │
-                   ▼                                                         │
- 2. SHAPE          TripoSR → triplane → marching cubes (~100k faces)         │
-                   ▼                                                         │
- 3. BASE COLOUR    TripoSR colours baked into a UV atlas (1024 px, blurry)   │
-                   ▼                                                         ▼
+ input/<name>.png ─┐        (optional) _back.png / _side.png or 2–3 view sheet ─┐
+                   ▼                                                            │
+ 1. CUT OUT        auto-splits 2/3-view turnaround sheets; removes background   │
+                   (direct matte on dark studio bg, else rembg + gap clean-up), │
+                   upscales small crops, recentres to 85% of frame              │
+                   ▼                                                            │
+ 2. SHAPE          TripoSR → triplane → marching cubes (~100k faces)            │
+                   ▼                                                            │
+ 3. BASE COLOUR    TripoSR colours baked into a UV atlas (1024 px, blurry)      │
+                   ▼                                                            ▼
  4. PROJECT        the sharp source image is painted onto every surface the
-                   front camera sees (and the back camera, if a back image
-                   is given). TripoSR's colours fill the rest, colour-matched.
+                   front camera sees (plus back 180° and side ±90° flanks when
+                   given). TripoSR's colours fill unseen crevices, colour-matched.
                    ▼                                                 (generate.py + project.py)
  ───────────────── Blender, headless ───────────────────────────────────────────────
  5. CLEAN          weld seams, drop floating fragments, Laplacian smooth
@@ -38,8 +44,9 @@ Why each step exists:
 
 | Step | Problem it solves |
 | --- | --- |
+| 1. Sheet split & mask clean-up | 2-view (`front\|back`) and 3-view (`front\|side\|back`) turnaround sheets on uniform backgrounds are split automatically instead of fusing into multiple statues. On near-black studio backgrounds (`#000000`), direct border flood-fill avoids rembg eating dark necks, limbs and tails; on light backgrounds, enclosed background gaps (between a wheel and body, under an arm) are cleared. Small crops (`<1200 px`) are upscaled so thin horns and claws survive projection. |
 | 4. Project | TripoSR's own colours come from a low-resolution grid, so faces, tattoos and patterns turn to mush. TripoSR always views the input from a fixed camera (azimuth 0, distance 1.9, 40° vertical field of view), so we know exactly where each source pixel lands and can paint it back on at full resolution. |
-| 4. Back image | The back is invisible in a single image, so TripoSR guesses it. A matching back view (same character, same pose) gets painted on the same way. It's scaled automatically to the mesh silhouette. |
+| 4. Back & side views | The back and flanks are invisible in a single front image, so TripoSR guesses them. Matching `<name>_back.*` (`180°`) and `<name>_side.*` (`±90°`, or auto-split from a 3-view sheet) are fitted to the mesh silhouette and painted on cleanly. |
 | 5. Smooth | Marching cubes leaves a lumpy "stair-step" surface. |
 | 6. Re-unwrap | TripoSR's UV atlas has thousands of tiny islands, and decimating distorts them. The low-poly mesh gets a fresh layout, unwrapped on a relaxed copy so the islands come out large. |
 | 7. Normal map | Keeps the high-poly folds and muscle detail on the 20k-face game mesh. |
@@ -70,6 +77,12 @@ uv run wam3dgen --help
 
 **Back views are picked up automatically:** put `ranger_back.png` next to `ranger.png`. Files ending in `_back` are never treated as assets of their own. Gemini prompt for a back view: *"The exact same character as the attached image, seen from directly behind, same A-pose, same scale and framing, plain white background, flat even lighting."*
 
+Make a README comparison strip (2D input + 4 renders) from a finished `--preview` run, saved to `docs/images/<name>_compare.jpg`:
+
+```powershell
+uv run wam3dgen-showcase dark_pendukz
+```
+
 View results in the browser (orbit/zoom, source image side by side, downloads, "Open in Blender"):
 
 ```powershell
@@ -79,7 +92,9 @@ uv run wam3dgen-view        # http://127.0.0.1:8765
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--height` | 1.0 | Real-world height in metres |
-| `--back` | auto | Back-view image (single input). Default: `<name>_back.*` next to the input |
+| `--back` | auto | Back-view image (single input). Default: `<name>_back.*` next to the input, or right panel of a turnaround sheet |
+| `--side` | auto | Side-profile image for `±90°` flanks (single input). Default: `<name>_side.*` next to the input, or middle panel of a 3-view sheet |
+| `--no-split` | off | Don't auto-split 2-view (`front\|back`) or 3-view (`front\|side\|back`) turnaround sheets |
 | `--max-faces` | 20000 | Decimation target (0 = keep all, which also skips the re-bake) |
 | `--texture-size` | 2048 | Final albedo / normal map size. TripoSR's own bake is capped at 1024 to fit 4 GB |
 | `--smooth` | 2 | Smoothing iterations before decimating (0 = off) |
@@ -92,6 +107,8 @@ uv run wam3dgen-view        # http://127.0.0.1:8765
 | `--mc-resolution` | 256 | Mesh detail (higher = more VRAM/RAM) |
 | `--chunk-size` | 4096 | Lower if out of GPU memory |
 | `--no-rembg` | off | Input already has a transparent background |
+| `--strip-thin` | 0 | Remove strokes thinner than ~2×PX from the cut-out (decorative outlines, web/scribble overlays). Also removes genuinely thin parts, so use only when needed (2 is a good start) |
+| `--keep-bg-holes` | off | Don't remove background-coloured gaps inside the cut-out (use it if a pure-white part of the object goes missing on a white background) |
 
 Typical time per asset on an RTX 3050 4 GB: about 2 minutes (TripoSR ~30 s, projection ~5 s, Cycles bake ~1 min on CPU).
 
@@ -117,4 +134,5 @@ Typical time per asset on an RTX 3050 4 GB: about 2 minutes (TripoSR ~30 s, proj
 - `src/wam3dgen/project.py`: paints the source image(s) onto the mesh texture (numpy + moderngl, no GPU memory needed)
 - `src/wam3dgen/blender_unity.py`: runs inside Blender: cleanup, smoothing, decimation, unwrap, Cycles bake, material, FBX/GLB export, previews
 - `src/wam3dgen/viewer.py`: local web viewer
+- `src/wam3dgen/showcase.py`: builds the README comparison images in `docs/images/`
 - `third_party/TripoSR/`: upstream TripoSR, patched in `tsr/models/isosurface.py` (uses PyMCubes, so no CUDA compiler is needed) and `tsr/bake_texture.py` (device fix)

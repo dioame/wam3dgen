@@ -21,6 +21,7 @@ uv sync --python 3.11                                          # install
 uv run wam3dgen "input\dark pendukz.jpg" --height 1.8 --preview  # full pipeline, one image
 uv run wam3dgen input --height 1.8                             # every image in a folder
 uv run wam3dgen-view                                           # browser viewer on :8765
+uv run wam3dgen-showcase dark_pendukz                          # docs/images/<name>_compare.jpg for the README
 ```
 
 There is no unit-test suite. **To verify a change, run the pipeline on a real input with `--preview` and look at the four `output/<name>/<name>_preview_*.png` renders** (front, threequarter, side, back). Also check the log lines that start with `[wam3dgen`. `input/` and `output/` are git-ignored.
@@ -29,10 +30,10 @@ There is no unit-test suite. **To verify a change, run the pipeline on a real in
 
 | # | Stage | File | Notes |
 | --- | --- | --- | --- |
-| 1 | Cut out (rembg, recentre to 85%) | `generate.py` `Generator.cutout` | Keeps full resolution |
+| 1 | Sheet split + cut out (dark-bg matte or rembg, mask clean-up, upscale <1200 px, recentre to 85%) | `generate.py` `split_turnaround`, `dark_bg_cutout`, `clean_alpha`, `upscale_cutout` | Auto-splits 2-view (`front\|back`) and 3-view (`front\|side\|back`) sheets (`--no-split` disables). Skips rembg on transparent inputs and near-black studio backgrounds where U2Net eats dark anatomy. `--strip-thin` is off by default |
 | 2 | TripoSR shape, marching cubes | `generate.py` `Generator.run` | `--mc-resolution`, `--chunk-size` for memory |
 | 3 | TripoSR base colour → UV atlas | `third_party/TripoSR/tsr/bake_texture.py` | Blurry; capped at 1024 px |
-| 4 | Project the sharp source image onto the texture | `project.py` `project_texture` | See invariants below |
+| 4 | Project sharp source views (front `0°`, optional back `180°`, optional side `±90°`) | `project.py` `project_texture` | Front + back are primary; side fills flanks where `1 - (w_front + w_back)` > 0 |
 | 5 | Weld, drop fragments, smooth | `blender_unity.py` `cleanup`, `smooth` | |
 | 6 | Decimate + fresh UV unwrap | `blender_unity.py` `decimate`, `unwrap` | Unwraps a relaxed copy, then copies the UVs back |
 | 7 | Cycles bake high → low (albedo + tangent normal) | `blender_unity.py` `bake_maps` | Only when decimation happened |
@@ -45,8 +46,20 @@ There is no unit-test suite. **To verify a change, run the pipeline on a real in
 - `project.py` works in **raw TripoSR coordinates** (`work/<name>_raw.obj`), *before* Blender reorients anything (`--front +x` → Unity +Z).
 - UV rows: the GL framebuffer row 0 is the bottom (`v=0`), so arrays are flipped with `[::-1]` to match image rows. The TripoSR texture is saved with `FLIP_TOP_BOTTOM` for the same reason.
 - The FBX references textures by file name only (`path_mode="STRIP"`), so textures must sit next to the FBX in `output/<name>/`.
-- Images ending in `_back` are back views, never assets of their own (`cli.expand_inputs`).
+- Images ending in `_back` or `_side` are auxiliary projection views, never assets of their own (`cli.expand_inputs`).
 - Lighting is baked into the colours, so the exported material stays matte.
+
+## Shared agent playbook (diagnosing bad outputs)
+
+Always inspect `output/<name>/work/<name>_input.png` alongside the four `<name>_preview_*.png` renders when a result looks off:
+
+- **Multiple mini-statues side by side:** the input was a multi-pose turnaround sheet that didn't trigger `split_turnaround` (e.g. cluttered/gradient background or >3 poses). Crop the front, side and back panels cleanly and pass `--back` / `--side`.
+- **Holes through dark necks/thighs or severed black tails:** `rembg` (U2Net) confuses dark anatomy with dark backgrounds, and aggressive hole removal can eat dark shadows. `dark_bg_cutout` handles uniform near-black (`<=22`) studio backgrounds automatically; for mid-dark or noisy backgrounds, pass `--keep-bg-holes` or pre-matte the alpha channel and pass `--no-rembg`.
+- **Mottled / diamond-grid blur on shoulders, arms and outer legs:** TripoSR's 1024 px triplane fallback shows up at `±90°` where neither front (`0°`) nor back (`180°`) cameras face the surface. Supply `<name>_side.png` (or `--side PATH`, or a 3-view sheet) so `project.py` row-aligns and paints both flanks (auto-detecting left/right facing direction and ignoring rear-sweeping tails when fitting body spans).
+- **Melted thin horns, teeth, spikes or blurry fine detail:** raise marching-cubes detail, reduce Laplacian smoothing, and supersample the CPU/GL projection + Cycles bake while keeping TripoSR's GPU bake capped at 1024 px (safe on 4 GB VRAM):
+  ```powershell
+  uv run wam3dgen input\monster3.jpg --mc-resolution 320 --smooth 1 --max-faces 30000 --texture-size 4096 --preview
+  ```
 
 ## Conventions
 
@@ -58,5 +71,5 @@ There is no unit-test suite. **To verify a change, run the pipeline on a real in
 ## Known limits / next steps
 
 - Single-view geometry: hair and capes that are thin or flow away from the body come out as blobs. The fix is better input (see INPUT_GUIDE), not code.
-- Sides that neither the front nor the back camera sees use TripoSR's colour-matched blur.
+- Sides that neither front, back nor side cameras see (under-arms, inner crevices, soles) use TripoSR's colour-matched blur.
 - No rigging yet. The A-pose output is ready for Mixamo or Blender auto-rigging.

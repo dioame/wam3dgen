@@ -22,6 +22,7 @@ dependencies = [
 [project.scripts]
 wam3dgen = "wam3dgen.cli:main"
 wam3dgen-view = "wam3dgen.viewer:main"
+wam3dgen-showcase = "wam3dgen.showcase:main"
 
 [tool.uv]
 package = true

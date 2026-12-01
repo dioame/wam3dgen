@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>wam3dgen viewer</title>
+<script type="module" src="https://ajax.googleapis.com/ajax/libs/model-viewer/4.0.0/model-viewer.min.js"></script>
+<style>
+  :root {
+    --bg: #15171a; --panel: #1d2024; --line: #2c3036; --text: #e6e8eb;
+    --muted: #9097a0; --accent: #5b9dff; --accent-weak: #5b9dff22;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .app { display: grid; grid-template-columns: 260px 1fr 300px; height: 100vh; }
+  aside, .info { background: var(--panel); overflow-y: auto; }
+  aside { border-right: 1px solid var(--line); }
+  .info { border-left: 1px solid var(--line); padding: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 16px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
+  header h1 { font-size: 15px; margin: 0; letter-spacing: .02em; }
+  button { font: inherit; color: var(--text); background: #2a2e34; border: 1px solid var(--line);
+    border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.on { background: var(--accent-weak); border-color: var(--accent); }
+  .list { padding: 8px; display: grid; gap: 6px; }
+  .item { display: grid; grid-template-columns: 56px 1fr; gap: 10px; align-items: center; padding: 6px;
+    border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
+  .item:hover { background: #24282d; }
+  .item.active { background: var(--accent-weak); border-color: var(--accent); }
+  .item img { width: 56px; height: 56px; object-fit: cover; border-radius: 6px; background: #000; }
+  .item .n { font-weight: 600; word-break: break-word; }
+  .item .m { color: var(--muted); font-size: 12px; }
+  main { position: relative; }
+  model-viewer { width: 100%; height: 100%; --poster-color: transparent; background: var(--stage, #24272b); }
+  .toolbar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; gap: 6px;
+    background: #1d2024e6; border: 1px solid var(--line); padding: 6px; border-radius: 10px; align-items: center; }
+  .toolbar label { color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; padding: 0 6px; }
+  .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); text-align: center; padding: 24px; }
+  .info h2 { font-size: 16px; margin: 0 0 4px; word-break: break-word; }
+  .info h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 20px 0 8px; }
+  .info img.src { width: 100%; border-radius: 8px; background: #fff; display: block; }
+  .stats { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; color: var(--muted); }
+  .stats b { color: var(--text); font-weight: 500; text-align: right; }
+  .dl { display: grid; gap: 6px; }
+  .dl a { display: flex; justify-content: space-between; color: var(--text); text-decoration: none;
+    padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+  .dl a:hover { border-color: var(--accent); }
+  .dl a span { color: var(--muted); }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  code { background: #2a2e34; padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <header><h1>wam3dgen</h1><button id="refresh" title="Reload asset list">Refresh</button></header>
+    <div class="list" id="list"></div>
+  </aside>
+
+  <main>
+    <model-viewer id="mv" camera-controls touch-action="pan-y" shadow-intensity="1" shadow-softness="0.8"
+      exposure="1" environment-image="neutral" auto-rotate auto-rotate-delay="0" rotation-per-second="20deg"
+      interaction-prompt="none"></model-viewer>
+    <div class="empty" id="empty">No assets yet.<br>Run <code>uv run wam3dgen input\your_image.png</code> then press Refresh.</div>
+    <div class="toolbar">
+      <button id="rotate" class="on">Auto-rotate</button>
+      <button id="front">Front</button>
+      <button id="bg">Background</button>
+      <label>Exposure <input id="exposure" type="range" min="0.3" max="2" step="0.05" value="1"></label>
+    </div>
+  </main>
+
+  <section class="info" id="info"></section>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const mv = $('mv');
+let assets = [], current = null;
+const stages = ['#24272b', '#d9dce0', '#000000'];
+let stageIdx = 0;
+
+async function load(keep) {
+  assets = await (await fetch('/api/assets')).json();
+  $('empty').style.display = assets.length ? 'none' : 'grid';
+  $('list').innerHTML = assets.map((a, i) => `
+    <div class="item" data-i="${i}">
+      ${a.thumb ? `<img src="${a.thumb}" alt="">` : '<img alt="">'}
+      <div><div class="n">${a.name}</div>
+      <div class="m">${new Date(a.modified * 1000).toLocaleString()} · ${a.size_mb} MB</div></div>
+    </div>`).join('');
+  document.querySelectorAll('.item').forEach(el => el.onclick = () => select(+el.dataset.i));
+  const idx = keep ? assets.findIndex(a => a.name === keep) : 0;
+  if (assets.length) select(idx >= 0 ? idx : 0);
+}
+
+function select(i) {
+  current = assets[i];
+  document.querySelectorAll('.item').forEach(el => el.classList.toggle('active', +el.dataset.i === i));
+  mv.src = current.glb + '?t=' + current.modified;
+  const labels = { glb: 'GLB (Unity glTFast / web)', fbx: 'FBX (Unity native)', obj: 'OBJ', blend: 'Blender file', texture: 'Albedo texture' };
+  $('info').innerHTML = `
+    <h2>${current.name}</h2>
+    <div class="stats" id="stats"><span>Size</span><b id="dims">…</b></div>
+    ${current.input ? `<h3>Source image (after cut-out)</h3><img class="src" src="${current.input}" alt="">` : ''}
+    <h3>Files</h3>
+    <div class="dl">${Object.entries(current.files).map(([k, u]) =>
+      `<a href="${u}" download>${labels[k] || k}<span>${u.split('.').pop()}</span></a>`).join('')}</div>
+    ${current.files.blend ? '<h3>Edit</h3><button id="openBlender">Open in Blender</button>' : ''}
+    <p class="hint">Drag to orbit · scroll to zoom · right-drag to pan.<br>Sizes are in metres, as imported into Unity.</p>`;
+  const ob = $('openBlender');
+  if (ob) ob.onclick = async () => {
+    ob.textContent = 'Opening…';
+    const r = await (await fetch('/api/open-blender/' + encodeURIComponent(current.name), { method: 'POST' })).json();
+    ob.textContent = r.ok ? 'Opened in Blender' : 'Failed: ' + r.error;
+  };
+}
+
+mv.addEventListener('load', () => {
+  const d = mv.getDimensions();
+  // glTF is Y-up: x = width, y = height, z = depth
+  $('dims') && ($('dims').textContent = `${d.x.toFixed(2)} × ${d.y.toFixed(2)} × ${d.z.toFixed(2)} m (W×H×D)`);
+});
+
+$('refresh').onclick = () => load(current && current.name);
+$('rotate').onclick = (e) => { mv.autoRotate = !mv.autoRotate; e.target.classList.toggle('on', mv.autoRotate); };
+$('front').onclick = () => { mv.autoRotate = false; $('rotate').classList.remove('on'); mv.cameraOrbit = '0deg 80deg auto'; mv.resetTurntableRotation(0); };
+$('bg').onclick = () => { stageIdx = (stageIdx + 1) % stages.length; mv.style.setProperty('--stage', stages[stageIdx]); };
+$('exposure').oninput = (e) => mv.exposure = e.target.value;
+load();
+</script>
+</body>
+</html>

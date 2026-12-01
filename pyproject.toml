@@ -1,0 +1,43 @@
+[project]
+name = "wam3dgen"
+version = "0.1.0"
+description = "Image to 3D asset generator (TripoSR + Blender) with Unity-ready export"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "torch==2.5.1",
+    "torchvision==0.20.1",
+    "omegaconf==2.3.0",
+    "Pillow>=10.1,<11",
+    "einops==0.7.0",
+    "transformers==4.35.0",
+    "trimesh==4.0.5",
+    "rembg[gpu]==2.0.59",
+    "huggingface-hub<0.26",
+    "xatlas==0.0.9",
+    "moderngl==5.10.0",
+    "PyMCubes>=0.1.6",
+    "numpy<2",
+]
+
+[project.scripts]
+wam3dgen = "wam3dgen.cli:main"
+wam3dgen-view = "wam3dgen.viewer:main"
+
+[tool.uv]
+package = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu121" }
+torchvision = { index = "pytorch-cu121" }
+
+[[tool.uv.index]]
+name = "pytorch-cu121"
+url = "https://download.pytorch.org/whl/cu121"
+explicit = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/wam3dgen"]

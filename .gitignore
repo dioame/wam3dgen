@@ -1,0 +1,37 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Generated assets (FBX/GLB/textures/.blend) — regenerate with `uv run wam3dgen`
+output/*
+!output/.gitkeep
+
+# Your source images — large and personal; keep the folder only
+input/*
+!input/.gitkeep
+
+# Blender backups and logs
+*.blend1
+*.blend2
+*.log
+
+# Upstream TripoSR extras not used by wam3dgen (demo images, paper figures)
+third_party/TripoSR/examples/
+third_party/TripoSR/figures/
+
+# Model caches (if ever redirected into the project)
+.cache/
+.u2net/
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

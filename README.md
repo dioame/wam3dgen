@@ -8,6 +8,10 @@ Turn a single 2D image into a rigged, animated, Unity-ready 3D character or prop
 
 *One Gemini image in, one game-ready model out: 20k faces, 2048 px albedo + normal map, about 2 minutes on a 4 GB laptop GPU. The back is the AI's guess; add a back-view image to paint it properly.*
 
+![2D character sheet vs 3D output: Tikbalang](docs/images/tikbalang_compare.jpg)
+
+*Tikbalang, from a Gemini character sheet: the front, back and side panels were cropped into `tikbalang.png`, `tikbalang_back.png` and `tikbalang_side.png`, so every side of the model is painted from real pixels. The sheet's grid, labels and pivot marker are removed automatically during the cut-out.*
+
 ![Generated characters in the Unity playground](docs/images/unity_playground.jpg)
 
 *The same characters inside Unity: rigged, skinned and animated automatically, standing in the included playground.*
@@ -314,7 +318,7 @@ Why each step exists:
 
 ![Mesh2Motion clips retargeted onto generated characters, rendered in Unity](docs/images/unity_animations.jpg)
 
-*Real frames rendered in Unity from the exported FBX. Each row samples one clip at 0 / 25 / 50 / 75%. bisdak_boy's bag swings because it's fused to his hand in the generated mesh.*
+*Real frames rendered in Unity from the exported FBX. Each row samples one clip at 0 / 25 / 50 / 75%. Capes have no bones of their own, so they follow the legs and spine.*
 
 | Clip | Mesh2Motion source | Length | Loops | Used for |
 | --- | --- | --- | --- | --- |

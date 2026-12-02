@@ -7,13 +7,72 @@ using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// Builds and populates Assets/Scenes/Playground.unity with all characters
-/// imported under Assets/wam3dgen/.
+/// Builds and populates Assets/Scenes/Playground.unity as a 40x40m isometric map
+/// using the hand-painted dirt/moss ground texture and all characters under Assets/wam3dgen/.
 /// </summary>
+[InitializeOnLoad]
 public static class Wam3dgenPlaygroundSetup
 {
     private const string WamRoot = "Assets/wam3dgen";
     private const string ScenePath = "Assets/Scenes/Playground.unity";
+    // Painted ground texture, used when present (seamless, ~3 m per repeat).
+    private const string GroundCustomTexPath = "Assets/Textures/Ground_Stone.jpg";
+    private const float GroundCustomRepeats = 13f;  // 40 m / ~3 m per repeat -> stones ~0.5-0.8 m
+    // Fallback: procedurally generated plain tiles (1 m per tile).
+    private const string GroundTexPath = "Assets/Textures/Ground_PlainTiles.png";
+    private const string GroundMatPath = "Assets/Materials/Ground.mat";
+
+    static Wam3dgenPlaygroundSetup()
+    {
+        EditorApplication.playModeStateChanged += state =>
+        {
+            if (state == PlayModeStateChange.ExitingEditMode) AssignAnimators();
+        };
+        EditorApplication.delayCall += () =>
+        {
+            if (Application.isBatchMode || EditorApplication.isPlayingOrWillChangePlaymode) return;
+            // Idempotent: keeps Ground.mat pointing at the current ground texture.
+            GetOrCreateGroundMaterial();
+            var active = SceneManager.GetActiveScene();
+            if (string.IsNullOrEmpty(active.path) && File.Exists(ScenePath))
+            {
+                EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
+            }
+        };
+    }
+
+    /// <summary>
+    /// Give every rigged character in the open scene its Animator controller.
+    /// Runs automatically when entering Play mode, so re-rigged characters animate
+    /// without rebuilding the scene.
+    /// </summary>
+    [MenuItem("wam3dgen/Assign Character Animators")]
+    public static void AssignAnimators()
+    {
+        int assigned = 0;
+        foreach (var pg in Object.FindObjectsByType<CharacterPlayground>(FindObjectsSortMode.None))
+        {
+            if (pg.characters == null) continue;
+            foreach (var go in pg.characters)
+            {
+                if (go == null) continue;
+                string path = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(go);
+                if (string.IsNullOrEmpty(path)) continue;
+                var ctrl = Wam3dgenImporter.GetOrCreateAnimator(path);
+                if (ctrl == null) continue;
+                var animator = go.GetComponent<Animator>() ?? go.AddComponent<Animator>();
+                if (animator.runtimeAnimatorController != ctrl)
+                {
+                    animator.runtimeAnimatorController = ctrl;
+                    EditorUtility.SetDirty(go);
+                }
+                animator.applyRootMotion = false;
+                animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+                assigned++;
+            }
+        }
+        if (assigned > 0) Debug.Log($"[wam3dgen] Animators assigned to {assigned} rigged character(s).");
+    }
 
     [MenuItem("wam3dgen/Rebuild Playground Scene")]
     public static void BuildPlaygroundScene()
@@ -22,52 +81,44 @@ public static class Wam3dgenPlaygroundSetup
 
         Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-        // Ambient studio lighting
+        // Outdoor daylight ambient matching callofbisdak
         RenderSettings.ambientMode = AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = new Color(0.55f, 0.60f, 0.68f);
-        RenderSettings.ambientEquatorColor = new Color(0.45f, 0.46f, 0.48f);
-        RenderSettings.ambientGroundColor = new Color(0.28f, 0.27f, 0.26f);
-        RenderSettings.ambientIntensity = 0.85f;
+        RenderSettings.ambientSkyColor = new Color(0.62f, 0.70f, 0.78f);
+        RenderSettings.ambientEquatorColor = new Color(0.50f, 0.52f, 0.48f);
+        RenderSettings.ambientGroundColor = new Color(0.26f, 0.32f, 0.22f);
+        RenderSettings.ambientIntensity = 0.9f;
 
-        // Studio floor
-        GameObject floor = GameObject.CreatePrimitive(PrimitiveType.Plane);
-        floor.name = "StudioFloor";
-        floor.transform.position = Vector3.zero;
-        floor.transform.localScale = new Vector3(4f, 1f, 4f);
-        var floorRenderer = floor.GetComponent<Renderer>();
-        if (floorRenderer != null)
+        // 40x40 m Isometric Ground Plane (matches callofbisdak: Plane scale 4x1x4)
+        GameObject ground = GameObject.CreatePrimitive(PrimitiveType.Plane);
+        ground.name = "Ground";
+        ground.transform.position = Vector3.zero;
+        ground.transform.rotation = Quaternion.identity;
+        ground.transform.localScale = new Vector3(4f, 1f, 4f);
+        var groundRenderer = ground.GetComponent<Renderer>();
+        if (groundRenderer != null)
         {
-            floorRenderer.sharedMaterial = GetOrCreateStudioMaterial("Assets/Materials/StudioFloor.mat", new Color(0.22f, 0.23f, 0.26f));
+            groundRenderer.sharedMaterial = GetOrCreateGroundMaterial();
         }
 
-        // Turntable pedestal disk (subtle 1.2m diameter marker at origin)
-        GameObject pedestal = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-        pedestal.name = "OriginPad";
-        pedestal.transform.position = new Vector3(0f, -0.025f, 0f);
-        pedestal.transform.localScale = new Vector3(1.4f, 0.025f, 1.4f);
-        var pedRenderer = pedestal.GetComponent<Renderer>();
-        if (pedRenderer != null)
-        {
-            pedRenderer.sharedMaterial = GetOrCreateStudioMaterial("Assets/Materials/OriginPad.mat", new Color(0.30f, 0.32f, 0.36f));
-        }
-
-        // 3-point studio lighting
+        // 3-point outdoor daylight studio rig
         GameObject lightsRoot = new GameObject("StudioLights");
-        Light key = CreateLight("KeyLight", lightsRoot.transform, new Vector3(35f, -145f, 0f), 1.15f, new Color(1f, 0.98f, 0.95f), LightShadows.Soft);
-        Light fill = CreateLight("FillLight", lightsRoot.transform, new Vector3(20f, 125f, 0f), 0.45f, new Color(0.85f, 0.92f, 1f), LightShadows.None);
-        Light rim = CreateLight("RimLight", lightsRoot.transform, new Vector3(25f, 20f, 0f), 0.55f, new Color(1f, 0.95f, 0.88f), LightShadows.None);
+        Light key = CreateLight("KeyLight", lightsRoot.transform, new Vector3(45f, -35f, 0f), 1.2f, new Color(1f, 0.97f, 0.91f), LightShadows.Soft);
+        Light fill = CreateLight("FillLight", lightsRoot.transform, new Vector3(25f, 135f, 0f), 0.45f, new Color(0.85f, 0.92f, 1f), LightShadows.None);
+        Light rim = CreateLight("RimLight", lightsRoot.transform, new Vector3(25f, -155f, 0f), 0.45f, new Color(1f, 0.95f, 0.88f), LightShadows.None);
 
-        // Main Camera
+        // True Isometric Orthographic Camera (matches callofbisdak: pitch 30°, yaw 45°, ortho size 6)
         GameObject camGo = new GameObject("Main Camera");
         camGo.tag = "MainCamera";
         Camera cam = camGo.AddComponent<Camera>();
         cam.clearFlags = CameraClearFlags.SolidColor;
-        cam.backgroundColor = new Color(0.14f, 0.15f, 0.18f);
-        cam.fieldOfView = 38f;
-        cam.nearClipPlane = 0.05f;
+        cam.backgroundColor = new Color(0.18f, 0.22f, 0.16f);
+        cam.orthographic = true;
+        cam.orthographicSize = 6f;
+        cam.nearClipPlane = -50f;
+        cam.farClipPlane = 100f;
         camGo.AddComponent<AudioListener>();
-        camGo.transform.position = new Vector3(0f, 1.4f, 3.2f);
-        camGo.transform.LookAt(new Vector3(0f, 0.9f, 0f));
+        camGo.transform.rotation = Quaternion.Euler(30f, 45f, 0f);
+        camGo.transform.position = camGo.transform.rotation * (Vector3.back * 20f);
 
         // Character Stage
         GameObject stageRoot = new GameObject("Characters");
@@ -92,7 +143,6 @@ public static class Wam3dgenPlaygroundSetup
                 instance.transform.localPosition = Vector3.zero;
                 instance.transform.localRotation = Quaternion.identity;
 
-                // Ensure matte material is assigned on all renderers
                 Material mat = Wam3dgenImporter.GetOrCreateMatteMaterial(path);
                 if (mat != null)
                 {
@@ -100,6 +150,16 @@ public static class Wam3dgenPlaygroundSetup
                     {
                         r.sharedMaterial = mat;
                     }
+                }
+
+                // Rigged characters (wam3dgen-rig) get real Idle/Walk/Attack clips.
+                var ctrl = Wam3dgenImporter.GetOrCreateAnimator(path);
+                if (ctrl != null)
+                {
+                    var animator = instance.GetComponent<Animator>() ?? instance.AddComponent<Animator>();
+                    animator.runtimeAnimatorController = ctrl;
+                    animator.applyRootMotion = false;
+                    animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
                 }
 
                 spawned.Add(instance);
@@ -112,12 +172,14 @@ public static class Wam3dgenPlaygroundSetup
         playground.characters = spawned;
         playground.stageRoot = stageRoot.transform;
         playground.orbitCamera = cam;
+        playground.mapHalfSize = 20f;
+        playground.isometricMode = true;
+        playground.isoOrthoSize = 6f;
         playground.keyLight = key;
         playground.fillLight = fill;
         playground.rimLight = rim;
 
-        // Lay out characters in lineup for immediate Scene-view inspection;
-        // pressing Play activates interactive single/lineup controls.
+        // Lay out characters in lineup for immediate isometric inspection
         playground.lineupMode = true;
         playground.ApplyMode();
 
@@ -127,7 +189,7 @@ public static class Wam3dgenPlaygroundSetup
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
 
-        Debug.Log($"[wam3dgen] Built {ScenePath} with {spawned.Count} character(s).");
+        Debug.Log($"[wam3dgen] Built isometric {ScenePath} (40x40m) with {spawned.Count} character(s).");
     }
 
     public static void BuildPlaygroundSceneBatch()
@@ -167,6 +229,110 @@ public static class Wam3dgenPlaygroundSetup
         AssetDatabase.SaveAssets();
     }
 
+    [MenuItem("wam3dgen/Refresh Ground Material")]
+    public static void RefreshGround()
+    {
+        GetOrCreateGroundMaterial();
+    }
+
+    public static Material GetOrCreateGroundMaterial()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(GroundTexPath)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(GroundMatPath)!);
+
+        bool custom = File.Exists(GroundCustomTexPath);
+        string texPath = custom ? GroundCustomTexPath : GroundTexPath;
+        if (!custom && !File.Exists(GroundTexPath))
+        {
+            GeneratePlainTilesTexture(GroundTexPath);
+            AssetDatabase.ImportAsset(GroundTexPath, ImportAssetOptions.ForceUpdate);
+        }
+
+        if (AssetImporter.GetAtPath(texPath) == null)
+            AssetDatabase.ImportAsset(texPath, ImportAssetOptions.ForceUpdate);  // file dropped in, not imported yet
+        var texImporter = AssetImporter.GetAtPath(texPath) as TextureImporter;
+        if (texImporter != null && (texImporter.wrapMode != TextureWrapMode.Repeat || texImporter.anisoLevel < 8))
+        {
+            texImporter.maxTextureSize = 1024;
+            texImporter.wrapMode = TextureWrapMode.Repeat;
+            texImporter.filterMode = FilterMode.Trilinear;
+            texImporter.anisoLevel = 8;
+            texImporter.sRGBTexture = true;
+            texImporter.SaveAndReimport();
+        }
+
+        var groundTex = AssetDatabase.LoadAssetAtPath<Texture2D>(texPath);
+        var mat = AssetDatabase.LoadAssetAtPath<Material>(GroundMatPath);
+
+        bool isUrp = GraphicsSettings.currentRenderPipeline != null;
+        Shader shader = isUrp ? Shader.Find("Universal Render Pipeline/Lit") : Shader.Find("Standard");
+        if (shader == null) shader = Shader.Find("Standard");
+
+        if (mat == null)
+        {
+            mat = new Material(shader);
+            AssetDatabase.CreateAsset(mat, GroundMatPath);
+        }
+        else if (mat.shader != shader)
+        {
+            mat.shader = shader;
+        }
+
+        Wam3dgenImporter.ConfigureMatteMaterial(mat, groundTex, null, isUrp);
+        // Plain tiles: 2x2 tiles per repeat * 20 repeats = 1 m tiles across the 40 m map.
+        float repeats = custom ? GroundCustomRepeats : 20f;
+        var tiling = new Vector2(repeats, repeats);
+        mat.mainTextureScale = tiling;
+        if (isUrp) mat.SetTextureScale("_BaseMap", tiling);
+        else mat.SetTextureScale("_MainTex", tiling);
+
+        EditorUtility.SetDirty(mat);
+        AssetDatabase.SaveAssets();
+        return mat;
+    }
+
+    private static void GeneratePlainTilesTexture(string path)
+    {
+        const int size = 512;
+        const int half = size / 2;
+        const int grout = 4;
+
+        var tex = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        var pixels = new Color32[size * size];
+
+        Color32 tileA = new Color32(148, 152, 158, 255);
+        Color32 tileB = new Color32(134, 138, 144, 255);
+        Color32 groutColor = new Color32(92, 96, 102, 255);
+
+        for (int y = 0; y < size; y++)
+        {
+            int ly = y % half;
+            bool isGroutY = ly < grout || ly >= half - grout;
+            int ty = y / half;
+
+            for (int x = 0; x < size; x++)
+            {
+                int lx = x % half;
+                bool isGroutX = lx < grout || lx >= half - grout;
+                int tx = x / half;
+
+                if (isGroutX || isGroutY)
+                {
+                    pixels[y * size + x] = groutColor;
+                }
+                else
+                {
+                    pixels[y * size + x] = ((tx + ty) % 2 == 0) ? tileA : tileB;
+                }
+            }
+        }
+
+        tex.SetPixels32(pixels);
+        tex.Apply();
+        File.WriteAllBytes(path, tex.EncodeToPNG());
+        Object.DestroyImmediate(tex);
+    }
+
     private static Light CreateLight(string name, Transform parent, Vector3 euler, float intensity, Color color, LightShadows shadows)
     {
         var go = new GameObject(name);
@@ -178,34 +344,5 @@ public static class Wam3dgenPlaygroundSetup
         light.color = color;
         light.shadows = shadows;
         return light;
-    }
-
-    private static Material GetOrCreateStudioMaterial(string path, Color color)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var mat = AssetDatabase.LoadAssetAtPath<Material>(path);
-        bool isUrp = GraphicsSettings.currentRenderPipeline != null;
-        Shader shader = isUrp ? Shader.Find("Universal Render Pipeline/Lit") : Shader.Find("Standard");
-        if (shader == null) shader = Shader.Find("Standard");
-
-        if (mat == null)
-        {
-            mat = new Material(shader);
-            AssetDatabase.CreateAsset(mat, path);
-        }
-
-        mat.color = color;
-        if (isUrp)
-        {
-            mat.SetColor("_BaseColor", color);
-            mat.SetFloat("_Smoothness", 0.15f);
-        }
-        else
-        {
-            mat.SetColor("_Color", color);
-            mat.SetFloat("_Glossiness", 0.15f);
-        }
-        EditorUtility.SetDirty(mat);
-        return mat;
     }
 }

@@ -26,6 +26,7 @@ wam3dgen = "wam3dgen.cli:main"
 wam3dgen-view = "wam3dgen.viewer:main"
 wam3dgen-showcase = "wam3dgen.showcase:main"
 wam3dgen-sync = "wam3dgen.unity_sync:main"
+wam3dgen-rig = "wam3dgen.rig:main"
 
 [tool.uv]
 package = true

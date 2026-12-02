@@ -51,3 +51,8 @@ unity-playground/*.sln
 unity-playground/Assets/wam3dgen/
 unity-playground/Assets/wam3dgen.meta
 unity-playground-*.log
+
+# Optional playground ground texture of unknown licence: keep local, never publish.
+# (The playground falls back to generated plain tiles when it's missing.)
+unity-playground/Assets/Textures/Ground_Stone.jpg
+unity-playground/Assets/Textures/Ground_Stone.jpg.meta

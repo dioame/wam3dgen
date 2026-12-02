@@ -22,6 +22,8 @@ uv run wam3dgen "input\dark pendukz.jpg" --height 1.8 --preview  # full pipeline
 uv run wam3dgen input --height 1.8                             # every image in a folder
 uv run wam3dgen-view                                           # browser viewer on :8765
 uv run wam3dgen-showcase dark_pendukz                          # docs/images/<name>_compare.jpg for the README
+uv run wam3dgen-rig dark_pendukz                               # skeleton + Idle/Walk/Attack (humanoids only)
+uv run python tests/run_unity_rig_test.py                      # real-Unity check of rigged chars (facing, pivot, Walk/Attack); needs no open editor
 uv run wam3dgen-sync                                           # copy output/* into unity-playground/Assets/wam3dgen/
 ```
 
@@ -40,6 +42,9 @@ There is no unit-test suite. **To verify a change, run the pipeline on a real in
 | 7 | Cycles bake high → low (albedo + tangent normal) | `blender_unity.py` `bake_maps` | Only when decimation happened |
 | 8 | Scale, material, export, previews | `blender_unity.py` `normalize`, `make_material`, `export`, `render_preview` | Roughness 1, specular 0 |
 | 9 | Batch loop, flags, Unity copy | `cli.py` | `job.json` is the contract between `cli.py` and Blender |
+| 10 | Rig: front render → MediaPipe 2D joints → skeleton → skin | `rig.py` (orchestrates 3 passes), `rig_animate.py` (in Blender), `pose_detect.py` (isolated env) | MediaPipe runs via `uv run --no-project --with mediapipe==0.10.14`; never add it to `pyproject.toml` (it downgrades protobuf). Front render is level orthographic, so pixel → world (x, z) is exact (`pixels_to_world`) |
+| 11 | Idle / Walk / Attack clips, rigged FBX/GLB, `<name>_rig.json` | `rig_animate.py` `build_m2m_clips`, `retarget_clip`, `walk_speed_per_height` (default), or `make_idle/make_walk/make_attack` (`--anim procedural`), `export` | Default clips are Mesh2Motion's CC0 `jog` (Run) / `sprint` / `walk` / `idle-a` / `sword-attack` from `third_party/mesh2motion/human/` (pinned commit). Retarget rule: arms (`DIRECTION_MATCHED`) copy source bone *directions* (Mesh2Motion rest is a T-pose, ours an A-pose); spine/neck/head/legs copy rotation *from rest* (Mesh2Motion's spine has an S-curve; copying directions hunches our upright characters). Never apply Mesh2Motion actions directly to our bones. Gait speeds (`M2M_SPEEDS`, `foot_speed`) are measured on Mesh2Motion's own skeleton at the planted **toe** (`ball_*`; the ankle lifts early in sprints) and scaled by leg length (thigh height). Measuring on the retargeted body fails for hunched/short-legged characters. Unity's Locomotion blend tree uses `Gait` 0 walk / 1 run / 2 sprint, and the playground interpolates the stored speeds the same way. Procedural rotations go through `Poser.rot` (armature-space Euler, negative X = limb swings forward). Rigged FBX uses `bake_space_transform=False` and turns the armature object 180° for the FBX only (otherwise characters face -Z and walk backwards in Unity). Changing `axis_forward` instead does nothing in Unity. The pivot is moved to the pelvis (ankle depth) so turning spins around the body. Unity's importer sets `bakeAxisConversion` |
+| 12 | Unity: Generic rig, clip names/looping, Animator controller, playground motion | `unity-playground/Assets/Editor/Wam3dgenImporter.cs`, `Wam3dgenPlaygroundSetup.cs`, `Assets/Scripts/CharacterPlayground.cs` | `<name>_rig.json` next to the FBX is the "this is rigged" marker; `wam3dgen-sync` copies it. Clip **loop flags also come from it** (`ClipLoops`). Never hard-code which clips loop: a non-looping locomotion clip plays once, freezes and the character "skates". Bump `Wam3dgenImporter.GetVersion()` when import settings change so Unity re-imports existing characters |
 
 ## Invariants: don't break these
 
@@ -73,4 +78,4 @@ Always inspect `output/<name>/work/<name>_input.png` alongside the four `<name>_
 
 - Single-view geometry: hair and capes that are thin or flow away from the body come out as blobs. The fix is better input (see INPUT_GUIDE), not code.
 - Sides that neither front, back nor side cameras see (under-arms, inner crevices, soles) use TripoSR's colour-matched blur.
-- No rigging yet. The A-pose output is ready for Mixamo or Blender auto-rigging.
+- Auto-rig is humanoid/biped only (17 bones, no fingers, tails/capes follow the nearest limb). Verify every rig with `output/<name>/<name>_anim_preview.png`, never just the log.

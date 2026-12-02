@@ -17,12 +17,13 @@ DEFAULT_UNITY_PROJECT = Path("unity-playground")
 
 
 def find_asset_files(asset_dir: Path) -> list[Path]:
-    """Return FBX + albedo + normal files for a single output/<name>/ directory."""
+    """Return FBX + albedo + normal (+ rig marker) files for a single output/<name>/ directory."""
     name = asset_dir.name
     candidates = [
         asset_dir / f"{name}.fbx",
         asset_dir / f"{name}_albedo.png",
         asset_dir / f"{name}_normal.png",
+        asset_dir / f"{name}_rig.json",  # marks a rigged character (Idle/Walk/Attack clips)
     ]
     found = [p for p in candidates if p.is_file()]
     if not any(p.suffix.lower() == ".fbx" for p in found):
@@ -32,7 +33,7 @@ def find_asset_files(asset_dir: Path) -> list[Path]:
             return []
         stem = fbxs[0].stem
         found = [fbxs[0]]
-        for suffix in ("_albedo.png", "_normal.png"):
+        for suffix in ("_albedo.png", "_normal.png", "_rig.json"):
             tex = asset_dir / f"{stem}{suffix}"
             if tex.is_file():
                 found.append(tex)

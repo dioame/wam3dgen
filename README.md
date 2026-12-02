@@ -149,3 +149,19 @@ Typical time per asset on an RTX 3050 4 GB: about 2 minutes (TripoSR ~30 s, proj
 - `src/wam3dgen/unity_sync.py`: copies generated assets from `output/` into `unity-playground/Assets/wam3dgen/`
 - `unity-playground/`: standalone Unity 6 character-testing playground with `com.coplaydev.unity-mcp`, automatic matte/normal-map import, and an interactive turntable/lineup stage
 - `third_party/TripoSR/`: upstream TripoSR, patched in `tsr/models/isosurface.py` (uses PyMCubes, so no CUDA compiler is needed) and `tsr/bake_texture.py` (device fix)
+
+## License
+
+wam3dgen is open source under the [MIT License](LICENSE): use it, change it, ship it in commercial games. Just keep the copyright notice.
+
+Third-party parts keep their own licences, all of which allow commercial use:
+
+| Component | Licence |
+| --- | --- |
+| [TripoSR](https://github.com/VAST-AI-Research/TripoSR) code + weights (vendored in `third_party/TripoSR/`) | MIT, see [third_party/TripoSR/LICENSE](third_party/TripoSR/LICENSE) |
+| [rembg](https://github.com/danielgatis/rembg) / U²-Net model | MIT / Apache-2.0 |
+| DINO ViT-B/16 image encoder (downloaded by TripoSR) | Apache-2.0 |
+| PyTorch, transformers, trimesh, xatlas, moderngl | BSD / Apache-2.0 / MIT |
+| Blender | GPL. Used as an external program, not bundled, so it doesn't affect wam3dgen's licence or your exported models |
+
+Models you generate are yours. The licence of the *input image* still applies, though: only feed in art you made or have the rights to.

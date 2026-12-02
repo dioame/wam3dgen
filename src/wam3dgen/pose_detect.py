@@ -18,9 +18,21 @@ import numpy as np
 from PIL import Image
 
 NAMES = {
-    0: "nose", 11: "shoulder.L", 12: "shoulder.R", 13: "elbow.L", 14: "elbow.R",
-    15: "wrist.L", 16: "wrist.R", 23: "hip.L", 24: "hip.R", 25: "knee.L", 26: "knee.R",
-    27: "ankle.L", 28: "ankle.R", 31: "toe.L", 32: "toe.R",
+    0: "nose",
+    11: "shoulder.L",
+    12: "shoulder.R",
+    13: "elbow.L",
+    14: "elbow.R",
+    15: "wrist.L",
+    16: "wrist.R",
+    23: "hip.L",
+    24: "hip.R",
+    25: "knee.L",
+    26: "knee.R",
+    27: "ankle.L",
+    28: "ankle.R",
+    31: "toe.L",
+    32: "toe.R",
 }
 
 
@@ -31,8 +43,7 @@ def main(src, dst):
     # Model complexity 2 is the most accurate; try a lower detection threshold
     # if the stylised character isn't found at first.
     for conf in (0.5, 0.3, 0.15):
-        with mp.solutions.pose.Pose(static_image_mode=True, model_complexity=2,
-                                    min_detection_confidence=conf) as pose:
+        with mp.solutions.pose.Pose(static_image_mode=True, model_complexity=2, min_detection_confidence=conf) as pose:
             res = pose.process(img)
         if res.pose_landmarks:
             best = res.pose_landmarks.landmark

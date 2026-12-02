@@ -1,0 +1,11 @@
+# Normalise text line endings in the repo; check out native.
+* text=auto
+
+# Binary assets: never touch line endings or try to diff.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.glb binary
+*.fbx binary
+*.blend binary

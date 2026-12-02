@@ -32,15 +32,17 @@ def list_assets(out_root: Path) -> list[dict]:
 
         files = {ext: url(d / f"{name}.{ext}") for ext in ("glb", "fbx", "obj", "blend")}
         files["texture"] = url(d / f"{name}_albedo.png")
-        assets.append({
-            "name": name,
-            "modified": glb.stat().st_mtime,
-            "size_mb": round(glb.stat().st_size / 1e6, 2),
-            "glb": files["glb"],
-            "files": {k: v for k, v in files.items() if v},
-            "input": url(d / "work" / f"{name}_input.png"),
-            "thumb": url(d / f"{name}_preview_threequarter.png") or url(d / "work" / f"{name}_input.png"),
-        })
+        assets.append(
+            {
+                "name": name,
+                "modified": glb.stat().st_mtime,
+                "size_mb": round(glb.stat().st_size / 1e6, 2),
+                "glb": files["glb"],
+                "files": {k: v for k, v in files.items() if v},
+                "input": url(d / "work" / f"{name}_input.png"),
+                "thumb": url(d / f"{name}_preview_threequarter.png") or url(d / "work" / f"{name}_input.png"),
+            }
+        )
     return assets
 
 
@@ -71,7 +73,7 @@ class Handler(SimpleHTTPRequestHandler):
         elif path == "/api/assets":
             self._json(list_assets(self.out_root))
         elif path.startswith("/files/"):
-            self.path = path[len("/files"):]
+            self.path = path[len("/files") :]
             super().do_GET()  # served from out_root, traversal-safe
         else:
             self.send_error(404)

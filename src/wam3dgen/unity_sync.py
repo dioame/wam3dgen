@@ -1,8 +1,8 @@
 """Sync generated wam3dgen characters into the Unity Playground project.
 
-    uv run wam3dgen-sync
-    uv run wam3dgen-sync dark_pendukz monster3
-    uv run wam3dgen-sync --unity-project "C:/Unity/MyGame"
+uv run wam3dgen-sync
+uv run wam3dgen-sync dark_pendukz monster3
+uv run wam3dgen-sync --unity-project "C:/Unity/MyGame"
 """
 
 from __future__ import annotations
@@ -12,8 +12,20 @@ import shutil
 import sys
 from pathlib import Path
 
-DEFAULT_OUTPUT = Path("output")
-DEFAULT_UNITY_PROJECT = Path("unity-playground")
+from .paths import DEFAULT_OUTPUT, PLAYGROUND
+
+DEFAULT_UNITY_PROJECT = PLAYGROUND
+
+
+def copy_to_unity(unity_project: Path, name: str, files: list[Path]) -> Path:
+    """Copy ``files`` into ``<unity_project>/Assets/wam3dgen/<name>/`` and return that folder."""
+    if not (unity_project / "Assets").is_dir():
+        sys.exit(f"Not a Unity project (no Assets folder): {unity_project}")
+    dest = unity_project / "Assets" / "wam3dgen" / name
+    dest.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        shutil.copy2(f, dest / f.name)
+    return dest
 
 
 def find_asset_files(asset_dir: Path) -> list[Path]:
@@ -53,10 +65,7 @@ def sync_assets(
     if names:
         dirs = [output_root / n for n in names]
     else:
-        dirs = sorted(
-            d for d in output_root.iterdir()
-            if d.is_dir() and not d.name.startswith("_")
-        )
+        dirs = sorted(d for d in output_root.iterdir() if d.is_dir() and not d.name.startswith("_"))
 
     synced: list[str] = []
     for asset_dir in dirs:
@@ -67,10 +76,7 @@ def sync_assets(
         if not files:
             print(f"[wam3dgen-sync] Skipping {asset_dir.name} (no .fbx found)")
             continue
-        dest = unity_project / "Assets" / "wam3dgen" / asset_dir.name
-        dest.mkdir(parents=True, exist_ok=True)
-        for src in files:
-            shutil.copy2(src, dest / src.name)
+        dest = copy_to_unity(unity_project, asset_dir.name, files)
         synced.append(asset_dir.name)
         print(f"[wam3dgen-sync] Synced {asset_dir.name} ({len(files)} files) -> {dest}")
 

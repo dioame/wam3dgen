@@ -1,7 +1,7 @@
 """Build a README comparison strip: 2D input next to the 3D preview renders.
 
-    uv run wam3dgen-showcase dark_pendukz click150
-    -> docs/images/<name>_compare.jpg   (needs a finished `--preview` run)
+uv run wam3dgen-showcase dark_pendukz click150
+-> docs/images/<name>_compare.jpg   (needs a finished `--preview` run)
 """
 
 from __future__ import annotations
@@ -12,15 +12,15 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-ROOT = Path(__file__).resolve().parents[2]
-IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
+from .inputs import IMAGE_EXTS
+from .paths import DEFAULT_INPUT, DEFAULT_OUTPUT, DOCS_IMAGES
+
 TILE = 420
 LABEL_H = 44
 GAP = 8
 BG = (30, 32, 36)
 FG = (230, 230, 230)
-VIEWS = (("front", "3D · front"), ("threequarter", "3D · three-quarter"),
-         ("side", "3D · side"), ("back", "3D · back"))
+VIEWS = (("front", "3D · front"), ("threequarter", "3D · three-quarter"), ("side", "3D · side"), ("back", "3D · back"))
 
 
 def _font(size: int):
@@ -55,7 +55,7 @@ def build(name: str, out_root: Path, inputs: Path, dest: Path) -> Path:
     if missing:
         sys.exit(f"{name}: missing {', '.join(missing)}. Run wam3dgen with --preview first.")
     tiles = [(_fit(Image.open(_find_input(name, inputs)), (255, 255, 255)), "2D input")]
-    tiles += [(_fit(Image.open(s), BG), label) for s, (_, label) in zip(shots, VIEWS)]
+    tiles += [(_fit(Image.open(s), BG), label) for s, (_, label) in zip(shots, VIEWS, strict=True)]
 
     W = len(tiles) * TILE + (len(tiles) + 1) * GAP
     H = TILE + LABEL_H + 2 * GAP
@@ -76,12 +76,13 @@ def build(name: str, out_root: Path, inputs: Path, dest: Path) -> Path:
 
 
 def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(prog="wam3dgen-showcase", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        prog="wam3dgen-showcase", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("names", nargs="+", help="asset names (folders in output/)")
-    ap.add_argument("-o", "--output", default=str(ROOT / "output"))
-    ap.add_argument("-i", "--inputs", default=str(ROOT / "input"))
-    ap.add_argument("--dest", default=str(ROOT / "docs" / "images"))
+    ap.add_argument("-o", "--output", default=str(DEFAULT_OUTPUT))
+    ap.add_argument("-i", "--inputs", default=str(DEFAULT_INPUT))
+    ap.add_argument("--dest", default=str(DOCS_IMAGES))
     args = ap.parse_args(argv)
     for n in args.names:
         print(f"[wam3dgen] showcase: {build(n, Path(args.output), Path(args.inputs), Path(args.dest))}")

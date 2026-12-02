@@ -13,19 +13,16 @@ renders through a Unity camera), then composes:
 Only use characters whose source art you own: these images are published.
 """
 
-import shutil
-import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "tests"))
-from run_unity_rig_test import PLAYGROUND, find_unity  # noqa: E402
+from wam3dgen.paths import DOCS_IMAGES
+from wam3dgen.unity_batch import log_tail, run_method, temp_project
 
-DEST = ROOT / "docs" / "images"
+DEST = DOCS_IMAGES
+SHOTS_SCRIPT = Path(__file__).resolve().parent / "unity_readme_shots" / "ReadmeShots.cs"
 ROWS = [("run", "Run  (WASD)"), ("sprint", "Sprint  (Shift)"), ("attack", "Attack  (Space)"), ("walk", "Walk  (Ctrl)")]
 
 
@@ -51,8 +48,12 @@ def compose(shots: Path, names: list[str]) -> None:
     H = head + len(rows) * (tile + gap) + gap
     sheet = Image.new("RGB", (W, H), (28, 30, 34))
     d = ImageDraw.Draw(sheet)
-    d.text((gap + 6, 10), "Mesh2Motion clips retargeted onto generated characters (rendered in Unity)",
-           fill=(235, 235, 235), font=font(22))
+    d.text(
+        (gap + 6, 10),
+        "Mesh2Motion clips retargeted onto generated characters (rendered in Unity)",
+        fill=(235, 235, 235),
+        font=font(22),
+    )
     for r, (n, key, label) in enumerate(rows):
         y = head + r * (tile + gap)
         d.text((gap + 6, y + tile // 2 - 26), n.replace("_", " "), fill=(150, 190, 255), font=font(20))
@@ -60,8 +61,10 @@ def compose(shots: Path, names: list[str]) -> None:
         for i in range(4):
             f = shots / f"{n}_{key}_{i}.png"
             if f.is_file():
-                sheet.paste(Image.open(f).convert("RGB").resize((tile, tile), Image.LANCZOS),
-                            (label_w + gap + i * (tile + gap), y))
+                sheet.paste(
+                    Image.open(f).convert("RGB").resize((tile, tile), Image.LANCZOS),
+                    (label_w + gap + i * (tile + gap), y),
+                )
     sheet.save(DEST / "unity_animations.jpg", quality=86, optimize=True)
     print(f"[wam3dgen] wrote {DEST / 'unity_playground.jpg'} and {DEST / 'unity_animations.jpg'}")
 
@@ -70,30 +73,13 @@ def main() -> None:
     names = sys.argv[1:]
     if not names:
         sys.exit("usage: make_unity_screenshots.py <name> [<name> ...]  (rigged output/<name> folders)")
-    tmp = Path(tempfile.mkdtemp(prefix="wam3dgen_unityshots_"))
-    try:
-        for d in ("Packages", "ProjectSettings"):
-            shutil.copytree(PLAYGROUND / d, tmp / d)
-        for d in ("Editor", "Scripts"):
-            shutil.copytree(PLAYGROUND / "Assets" / d, tmp / "Assets" / d)
-        shutil.copy2(ROOT / "tools" / "unity_readme_shots" / "ReadmeShots.cs", tmp / "Assets" / "Editor")
-        for n in names:
-            dst = tmp / "Assets" / "wam3dgen" / n
-            dst.mkdir(parents=True)
-            for suffix in (".fbx", "_albedo.png", "_normal.png", "_rig.json"):
-                src = ROOT / "output" / n / f"{n}{suffix}"
-                if src.is_file():
-                    shutil.copy2(src, dst / src.name)
-        log = tmp / "unity.log"
-        subprocess.run([find_unity(), "-batchmode", "-projectPath", str(tmp),
-                        "-executeMethod", "ReadmeShots.Run", "-quit", "-logFile", str(log)])
-        shots = tmp / "shots"
+    with temp_project(names, [SHOTS_SCRIPT]) as project:
+        log = run_method(project, "ReadmeShots.Run", graphics=True)  # must render: no -nographics
+        shots = project / "shots"
         if not (shots / "hero.png").is_file():
-            print(log.read_text(encoding="utf-8", errors="replace")[-4000:])
+            print(log_tail(log))
             sys.exit("Unity did not render the screenshots (see log above).")
         compose(shots, names)
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

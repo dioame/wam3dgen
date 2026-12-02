@@ -1,34 +1,71 @@
-"""Stage 2 (runs INSIDE Blender): clean up a raw TripoSR mesh and export for Unity.
+"""Stage 2 (runs INSIDE Blender): clean up a raw TripoSR mesh and export it for Unity.
 
-Invoked as:  blender -b --factory-startup --python blender_unity.py -- job.json
+Invoked as:  blender -b --factory-startup --python export_unity.py -- job.json
 
 Job keys: obj, texture, out_dir, name, height, max_faces, formats, preview, front_axis,
           smooth, rebake, texture_size
 
 With `rebake` (default on) the decimated mesh gets a clean new UV layout and its
-albedo + tangent-space normal map are baked from the full-detail mesh in Cycles.
+albedo + tangent-space normal map are baked from the full-detail mesh in Cycles
+(GPU when available, else CPU).
 """
 
 import json
 import math
 import os
+import shutil
 import sys
+import time
 
-import bmesh
-import bpy
-from mathutils import Matrix, Vector
+# Blender runs this file directly; make the sibling ``wam_bl`` package importable.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import bmesh  # noqa: E402
+import bpy  # noqa: E402
+from mathutils import Matrix, Vector  # noqa: E402
+
+from wam_bl.common import load_job  # noqa: E402
+from wam_bl.common import log as _log  # noqa: E402
 
 
 def log(msg):
-    print(f"[wam3dgen:blender] {msg}", flush=True)
+    _log(msg, tag="blender")
 
 
-def load_job():
-    argv = sys.argv
-    if "--" not in argv:
-        raise SystemExit("usage: blender -b --python blender_unity.py -- job.json")
-    with open(argv[argv.index("--") + 1], encoding="utf-8") as f:
-        return json.load(f)
+class Timer:
+    """``with Timer("Baked"):`` logs how long a stage took."""
+
+    def __init__(self, label):
+        self.label = label
+
+    def __enter__(self):
+        self.t = time.time()
+        return self
+
+    def __exit__(self, *exc):
+        if exc[0] is None:
+            log(f"  {self.label}: {time.time() - self.t:.1f}s")
+
+
+def use_gpu_for_cycles(scene):
+    """Bake on the GPU when Cycles can see one (OptiX, then CUDA); else stay on CPU."""
+    try:
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+    except KeyError:
+        return "CPU"
+    for backend in ("OPTIX", "CUDA"):
+        try:
+            prefs.compute_device_type = backend
+            prefs.get_devices()
+        except (TypeError, ValueError):
+            continue
+        gpus = [d for d in prefs.devices if d.type == backend]
+        if gpus:
+            for d in prefs.devices:
+                d.use = d.type == backend
+            scene.cycles.device = "GPU"
+            return backend
+    return "CPU"
 
 
 def reset_scene():
@@ -141,8 +178,7 @@ def unwrap(obj):
     bpy.ops.object.modifier_apply(modifier=mod.name)
     bpy.ops.object.mode_set(mode="EDIT")
     bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.004,
-                             area_weight=0.0, scale_to_bounds=True)
+    bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0.004, area_weight=0.0, scale_to_bounds=True)
     try:  # tighter packing where available
         bpy.ops.uv.pack_islands(margin=0.004, rotate=True)
     except Exception:
@@ -162,8 +198,8 @@ def bake_maps(high, low, out_dir, name, res):
     try:
         scene.render.engine = "CYCLES"
     except TypeError as e:
-        raise RuntimeError(f"Cycles not available: {e}")
-    scene.cycles.device = "CPU"
+        raise RuntimeError(f"Cycles not available: {e}") from e
+    log(f"Cycles bake device: {use_gpu_for_cycles(scene)}")
     scene.cycles.samples = 4
     bake = scene.render.bake
     bake.use_selected_to_active = True
@@ -181,8 +217,7 @@ def bake_maps(high, low, out_dir, name, res):
     nt = mat.node_tree
     paths = {}
     for kind, colorspace in (("albedo", "sRGB"), ("normal", "Non-Color")):
-        img = bpy.data.images.new(f"{name}_{kind}", res, res, alpha=False,
-                                  float_buffer=(kind == "normal"))
+        img = bpy.data.images.new(f"{name}_{kind}", res, res, alpha=False, float_buffer=(kind == "normal"))
         img.colorspace_settings.name = colorspace
         node = nt.nodes.new("ShaderNodeTexImage")
         node.image = img
@@ -303,7 +338,9 @@ def export(obj, out_dir, name, formats):
         paths["glb"] = p
     if "obj" in formats:
         p = os.path.join(out_dir, f"{name}.obj")
-        bpy.ops.wm.obj_export(filepath=p, export_selected_objects=True, forward_axis="NEGATIVE_Z", up_axis="Y", path_mode="STRIP")
+        bpy.ops.wm.obj_export(
+            filepath=p, export_selected_objects=True, forward_axis="NEGATIVE_Z", up_axis="Y", path_mode="STRIP"
+        )
         paths["obj"] = p
     blend = os.path.join(out_dir, f"{name}.blend")
     bpy.context.preferences.filepaths.save_version = 0  # no .blend1 backups
@@ -346,12 +383,14 @@ def render_preview(obj, out_png):
 
 def main():
     job = load_job()
+    t0 = time.time()
     reset_scene()
     obj = import_raw(job["obj"])
     log(f"Imported {len(obj.data.polygons)} faces")
     orient(obj, job.get("front_axis", "+x"))
-    cleanup(obj)
-    smooth(obj, int(job.get("smooth", 2)))
+    with Timer("clean-up + smooth"):
+        cleanup(obj)
+        smooth(obj, int(job.get("smooth", 2)))
     name = job["name"]
     n_before = len(obj.data.polygons)
     max_faces = job.get("max_faces", 20000)
@@ -361,25 +400,32 @@ def main():
         high = obj
         make_material(high, job["texture"], name + "_src")
         obj = duplicate(high, name)
-        decimate(obj, max_faces)
-        unwrap(obj)
-        maps = bake_maps(high, obj, job["out_dir"], name, int(job.get("texture_size", 2048)))
+        with Timer("decimate + unwrap"):
+            decimate(obj, max_faces)
+            unwrap(obj)
+        with Timer("bake"):
+            maps = bake_maps(high, obj, job["out_dir"], name, int(job.get("texture_size", 2048)))
         bpy.data.objects.remove(high, do_unlink=True)
         texture, normal_path = maps["albedo"], maps["normal"]
     else:
         decimate(obj, max_faces)
         texture = os.path.join(job["out_dir"], f"{name}_albedo.png")
         if os.path.abspath(job["texture"]) != os.path.abspath(texture):
-            import shutil
             shutil.copy2(job["texture"], texture)  # must sit next to the FBX
     normalize(obj, float(job.get("height", 1.0)))
     make_material(obj, texture, name, normal_path)
-    paths = export(obj, job["out_dir"], job["name"], job.get("formats", ["fbx"]))
+    with Timer("export"):
+        paths = export(obj, job["out_dir"], job["name"], job.get("formats", ["fbx"]))
     if job.get("preview"):
-        paths["preview"] = render_preview(obj, os.path.join(job["out_dir"], f"{job['name']}_preview.png"))
+        with Timer("previews"):
+            paths["preview"] = render_preview(obj, os.path.join(job["out_dir"], f"{job['name']}_preview.png"))
     with open(os.path.join(job["out_dir"], f"{job['name']}_result.json"), "w", encoding="utf-8") as f:
         json.dump(paths, f, indent=2)
-    log("Done: " + ", ".join(f"{k}={v}" for k, v in paths.items() if k != "preview"))
+    log(
+        f"Blender stage {time.time() - t0:.1f}s. Done: "
+        + ", ".join(f"{k}={v}" for k, v in paths.items() if k != "preview")
+    )
 
 
-main()
+if __name__ == "__main__":
+    main()

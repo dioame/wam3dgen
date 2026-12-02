@@ -220,7 +220,7 @@ uv run wam3dgen input --height 0.3 --unity-project "C:\Unity\MyGame"
 | `--device` | auto | `auto`, `cuda:0` or `cpu` |
 | `--blender` | auto | Path to `blender.exe` |
 
-Typical time per asset on an RTX 3050 4 GB: about 2 minutes (TripoSR ~30 s, projection ~5 s, Cycles bake ~1 min on CPU).
+Typical time per asset on an RTX 3050 4 GB: about 1.5–2.5 minutes, mostly TripoSR (model load, inference, base bake). The Blender stage takes ~15 s with the Cycles bake on the GPU (OptiX/CUDA, automatic), or ~45 s on CPU.
 
 ### `wam3dgen-rig`: skeleton + animations (characters)
 
@@ -444,35 +444,52 @@ Per character it checks:
 - the legs are still moving in the **4th second** (catches clips that play once and freeze),
 - every cycle loops, Attack triggers, and walk < run < sprint speeds.
 
-It exits with code 1 on any failure. It needs the Unity version in `unity-playground/ProjectSettings/ProjectVersion.txt`, or set `WAM3DGEN_UNITY` to `Unity.exe`.
+It exits with code 1 on any failure.
+
+**Unit tests** (`uv run pytest`) cover the pure-Python parts: input discovery, the preprocessing steps (sheet split, gap removal, thin-stroke removal, dark matte, upscale), the TripoSR camera mapping and Unity sync. They need no GPU, Blender or Unity, and CI runs them on every push. It needs the Unity version in `unity-playground/ProjectSettings/ProjectVersion.txt`, or set `WAM3DGEN_UNITY` to `Unity.exe`.
 
 ## Project layout
 
 ```
 src/wam3dgen/
-  cli.py            wam3dgen command: batch loop, extra-view detection, Unity copy
-  generate.py       cut-out + mask clean-up, TripoSR inference, base texture bake
-  project.py        paints source image(s) onto the texture (numpy + moderngl)
-  blender_unity.py  [in Blender] clean-up, smoothing, decimation, unwrap, bake, export, previews
-  rig.py            wam3dgen-rig: front render → MediaPipe → rig, preview contact sheet
-  rig_animate.py    [in Blender] joints, Mesh2Motion skeleton, skinning, retargeting, speeds, rigged export
-  pose_detect.py    standalone MediaPipe Pose script (own throwaway env)
-  unity_sync.py     wam3dgen-sync
-  viewer.py         wam3dgen-view (browser viewer)
-  showcase.py       wam3dgen-showcase (README comparison images)
-unity-playground/   Unity 6 test playground (importer, scene builder, controller script, Unity MCP)
-tests/              real-Unity rig test (run_unity_rig_test.py + unity/RigTest.cs)
-tools/              make_unity_screenshots.py + unity_readme_shots/ReadmeShots.cs (README images)
+  cli.py              wam3dgen command: per-image loop, export job, optional Unity copy
+  inputs.py           input discovery (extra views, asset names)
+  preprocess.py       pure image ops: sheet split, dark-bg matte, mask clean-up, upscale (unit-tested)
+  generate.py         TripoSR: load, inference, marching cubes, base bake, projection call
+  project.py          paints source view(s) onto the texture (numpy + moderngl)
+  rig.py              wam3dgen-rig: front render → MediaPipe → rig; preview contact sheet
+  pose_detect.py      standalone MediaPipe Pose script (own throwaway env)
+  unity_sync.py       wam3dgen-sync + copy_to_unity
+  unity_batch.py      throwaway Unity projects in batch mode (tests, screenshots)
+  blender.py          find Blender, run a Blender script with a job.json
+  paths.py  log.py    repo paths, logging
+  viewer.py  showcase.py
+  blender_scripts/    runs INSIDE Blender (bpy + stdlib + numpy only)
+    export_unity.py   clean-up, decimate, unwrap, GPU Cycles bake, export, previews
+    rig_animate.py    rig entry point (modes: render_front, export_fbx, rig)
+    wam_bl/           common, joints, skeleton, mesh2motion, procedural, render, rig_export
+unity-playground/     Unity 6 test playground (importer, scene builder, controller script, Unity MCP)
+tests/                unit tests (pytest) + real-Unity rig test (run_unity_rig_test.py, unity/RigTest.cs)
+tools/                make_unity_screenshots.py + unity_readme_shots/ReadmeShots.cs (README images)
 third_party/
-  TripoSR/          upstream TripoSR, patched: isosurface.py (PyMCubes, no CUDA compiler), bake_texture.py (device fix)
-  mesh2motion/      CC0 human skeleton + Run/Sprint/Walk/Idle/Attack clips, pinned commit
-docs/               INPUT_GUIDE.md (prompts), images/ (README pictures)
-input/  output/     your images and results (git-ignored)
+  TripoSR/            upstream TripoSR, patched: isosurface.py (PyMCubes), bake_texture.py (device fix)
+  mesh2motion/        CC0 human skeleton + Run/Sprint/Walk/Idle/Attack clips, pinned commit
+docs/                 INPUT_GUIDE.md (prompts), ARCHITECTURE.md (design + file contracts), images/
+input/  output/       your images and results (git-ignored)
 ```
+
+How the pieces fit together and the exact file contracts between stages (`job.json`, `<name>_rig.json`, …) are in **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
 
 ## Contributing and AI agents
 
-Issues and pull requests are welcome. If you work on this repo with an AI coding agent (Claude Code, Codex, Cursor, Copilot, Gemini CLI, Aider…), point it at **[AGENTS.md](AGENTS.md)**. It holds the hard constraints (4 GB VRAM, licences, Python 3.11), which file owns which pipeline stage, the invariants that must not break (TripoSR camera, rigged-FBX orientation, retarget rules, loop flags), and how to verify changes.
+Issues and pull requests are welcome. Start with **[CONTRIBUTING.md](CONTRIBUTING.md)**: dev setup, how to verify each kind of change, code style, and recipes (add a flag, swap a Mesh2Motion clip, add a stage). Quick checks:
+
+```powershell
+uv run pytest                          # unit tests, seconds, no GPU/Blender/Unity
+uvx ruff check src tests tools         # lint (CI runs this, the formatter check and the unit tests)
+```
+
+If you work with an AI coding agent (Claude Code, Codex, Cursor, Copilot, Gemini CLI, Aider…), point it at **[AGENTS.md](AGENTS.md)**. It holds the hard constraints (4 GB VRAM, licences, Python 3.11), which file owns which pipeline stage, and the invariants that must not break (TripoSR camera, rigged-FBX orientation, retarget rules, loop flags). Changes are listed in **[CHANGELOG.md](CHANGELOG.md)**.
 
 ## License and credits
 

@@ -33,9 +33,9 @@ DEPTH_RES = 1024
 
 @dataclass
 class View:
-    rgba: np.ndarray        # H x W x 4 float [0,1], straight alpha
-    azimuth_deg: float      # 0 = front (TripoSR input camera), 180 = back
-    fit_bbox: bool          # rescale the image so its silhouette matches the mesh
+    rgba: np.ndarray  # H x W x 4 float [0,1], straight alpha
+    azimuth_deg: float  # 0 = front (TripoSR input camera), 180 = back
+    fit_bbox: bool  # rescale the image so its silhouette matches the mesh
 
 
 def _camera(azimuth_deg: float):
@@ -89,11 +89,15 @@ def _rasterize_uv(ctx, V, F, UV, N, res):
             layout(location=1) out vec4 o_nrm;
             void main() { o_pos = vec4(v_pos, 1.0); o_nrm = vec4(v_nrm, 1.0); }""",
     )
-    vao = ctx.vertex_array(prog, [
-        (ctx.buffer(UV.astype("f4").tobytes()), "2f", "in_uv"),
-        (ctx.buffer(V.astype("f4").tobytes()), "3f", "in_pos"),
-        (ctx.buffer(N.astype("f4").tobytes()), "3f", "in_nrm"),
-    ], ctx.buffer(F.astype("i4").tobytes()))
+    vao = ctx.vertex_array(
+        prog,
+        [
+            (ctx.buffer(UV.astype("f4").tobytes()), "2f", "in_uv"),
+            (ctx.buffer(V.astype("f4").tobytes()), "3f", "in_pos"),
+            (ctx.buffer(N.astype("f4").tobytes()), "3f", "in_nrm"),
+        ],
+        ctx.buffer(F.astype("i4").tobytes()),
+    )
     tp = ctx.texture((res, res), 4, dtype="f4")
     tn = ctx.texture((res, res), 4, dtype="f4")
     fbo = ctx.framebuffer(color_attachments=[tp, tn])
@@ -136,8 +140,9 @@ def _depth_map(ctx, V, F, cam, res):
     for k, val in (("c", c), ("r", right), ("u", up), ("f", fwd)):
         prog[k].value = tuple(float(x) for x in val)
     prog["fn"].value = fn
-    vao = ctx.vertex_array(prog, [(ctx.buffer(V.astype("f4").tobytes()), "3f", "in_pos")],
-                           ctx.buffer(F.astype("i4").tobytes()))
+    vao = ctx.vertex_array(
+        prog, [(ctx.buffer(V.astype("f4").tobytes()), "3f", "in_pos")], ctx.buffer(F.astype("i4").tobytes())
+    )
     tex = ctx.texture((res, res), 4, dtype="f4")
     fbo = ctx.framebuffer(color_attachments=[tex], depth_attachment=ctx.depth_renderbuffer((res, res)))
     fbo.use()
@@ -307,8 +312,7 @@ def _side_body_alpha(alpha: np.ndarray) -> np.ndarray:
     return out
 
 
-def _side_weights(img_rgba: np.ndarray, body_alpha: np.ndarray, az_deg: float,
-                  ctx, V, F, P, Nt):
+def _side_weights(img_rgba: np.ndarray, body_alpha: np.ndarray, az_deg: float, ctx, V, F, P, Nt):
     """Row-aligned flank projection for -90 deg (right) or +90 deg (left)."""
     from scipy.ndimage import binary_erosion, gaussian_filter1d
 
@@ -344,11 +348,9 @@ def _side_weights(img_rgba: np.ndarray, body_alpha: np.ndarray, az_deg: float,
         ri = int(np.clip(round(iy0 + t * (iy1 - iy0)), 0, H - 1))
         mxr = np.where(sil_m[rm])[0]
         ixr = np.where(body_alpha[ri])[0]
-        m_lo[k], m_hi[k] = (mxr.min(), mxr.max()) if len(mxr) else (
-            (m_lo[k - 1], m_hi[k - 1]) if k else (450, 600)
-        )
-        i_lo[k], i_hi[k] = (ixr.min(), ixr.max()) if len(ixr) else (
-            (i_lo[k - 1], i_hi[k - 1]) if k else (W * 0.35, W * 0.65)
+        m_lo[k], m_hi[k] = (mxr.min(), mxr.max()) if len(mxr) else ((m_lo[k - 1], m_hi[k - 1]) if k else (450, 600))
+        i_lo[k], i_hi[k] = (
+            (ixr.min(), ixr.max()) if len(ixr) else ((i_lo[k - 1], i_hi[k - 1]) if k else (W * 0.35, W * 0.65))
         )
 
     m_lo, m_hi = gaussian_filter1d(m_lo, sigma=10), gaussian_filter1d(m_hi, sigma=10)
@@ -370,9 +372,16 @@ def _side_weights(img_rgba: np.ndarray, body_alpha: np.ndarray, az_deg: float,
     return _bilinear(img_rgba[..., :3], px, py), w
 
 
-def project_texture(obj_path: Path, tripo_tex: Path, front: Image.Image,
-                    back: Image.Image | None, out_path: Path, res: int,
-                    side: Image.Image | None = None, log=print) -> Path:
+def project_texture(
+    obj_path: Path,
+    tripo_tex: Path,
+    front: Image.Image,
+    back: Image.Image | None,
+    out_path: Path,
+    res: int,
+    side: Image.Image | None = None,
+    log=print,
+) -> Path:
     import moderngl
 
     V, F, UV, N = _load_obj(obj_path)

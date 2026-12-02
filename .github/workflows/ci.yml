@@ -1,0 +1,27 @@
+# Fast checks that need no GPU, Blender or Unity.
+# The heavy checks (full pipeline, rig, real-Unity test) run locally; see CONTRIBUTING.md.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  lint-and-unit-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Lint
+        run: uvx ruff check src tests tools
+      - name: Format
+        run: uvx ruff format --check src tests tools
+      - name: Unit tests
+        # Only the lightweight deps the unit tests import (avoids installing CUDA PyTorch).
+        env:
+          PYTHONPATH: src
+        run: >
+          uv run --no-project --python 3.11
+          --with pytest --with "numpy<2" --with "pillow>=10.1,<11" --with "scipy>=1.11"
+          pytest

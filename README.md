@@ -59,6 +59,10 @@ Turn a single 2D image into a rigged, animated, Unity-ready 3D character or prop
 | Unity (optional) | Unity 6 (6000.3) | Only for the playground and the automated Unity test |
 | Disk | ~6 GB | Python packages + TripoSR weights (~1.7 GB, downloaded on first run) |
 
+**Do I need an AI agent (Claude Code, Cursor, Copilot…)?** No. wam3dgen is a normal command-line tool: you run `wam3dgen` and `wam3dgen-rig` yourself. The only AI involved is **TripoSR**, an open-source image-to-3D model that runs locally on your GPU. It needs no account, API key or internet connection after the weights are downloaded. AI coding agents are optional and only help if you want to change the code (see [Contributing and AI agents](#contributing-and-ai-agents)) or drive the Unity editor through Unity MCP.
+
+**Is AI required at all?** For turning one picture into a full 3D model, yes. Without AI you can only get simple shapes: an extruded logo or SVG (Tinkercad, Blender), a relief from a heightmap, a puffy inflated outline ([Monster Mash](https://monstermash.zone/)), or a model you trace by hand. wam3dgen uses TripoSR because those methods can't guess a character's depth and back.
+
 Heavier image-to-3D models (Hunyuan3D, TRELLIS, …) don't fit in 4 GB, which is why wam3dgen uses TripoSR and then works hard on the texture, clean-up and rig.
 
 ## Installation

@@ -1,10 +1,13 @@
 # wam3dgen
 
-Turn a single 2D image into a Unity-ready 3D asset.
+Turn a single 2D image into a Unity-ready 3D asset — 100% local and free.
+
+> **Why I built this:** Commercial 3D apps and cloud AI 3D generators are expensive (monthly subscriptions, per-model credits, and paywalled FBX/texture exports). I built `wam3dgen` so anyone with a modest 4 GB laptop GPU can turn concept art into clean, game-ready Unity assets locally for free — with no subscriptions, no credits, and commercial-use-friendly open-source tools.
 
 - **AI model:** [TripoSR](https://github.com/VAST-AI-Research/TripoSR) (MIT licence, free for commercial use), runs on a 4 GB GPU.
 - **Cleanup, bake and export:** Blender 5.3, headless.
 - **Output:** one 20k-face mesh, a 2048 px albedo texture and a 2048 px normal map, in metres, Y-up, facing Unity +Z, origin at the bottom centre.
+- **Testing:** built-in browser viewer (`wam3dgen-view`) and a standalone Unity Playground (`unity-playground/`) wired with Unity MCP.
 
 ![2D input vs 3D output: Dark Pendukz](docs/images/dark_pendukz_compare.jpg)
 
@@ -89,6 +92,14 @@ View results in the browser (orbit/zoom, source image side by side, downloads, "
 uv run wam3dgen-view        # http://127.0.0.1:8765
 ```
 
+Test characters in the standalone Unity Playground (`unity-playground/`, pre-wired with `com.coplaydev.unity-mcp` and automatic matte material + normal-map import):
+
+```powershell
+uv run wam3dgen-sync        # copy output/* into unity-playground/Assets/wam3dgen/
+```
+
+In Unity, open `Assets/Scenes/Playground.unity` (or run **wam3dgen → Rebuild Playground Scene**) and press Play to orbit, spin, switch characters (`A`/`D`), toggle lineup view (`L`), or switch lighting (`T`). To connect Unity MCP, open **Window → MCP for Unity** and start the local server (`http://127.0.0.1:8080/mcp`).
+
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--height` | 1.0 | Real-world height in metres |
@@ -135,4 +146,6 @@ Typical time per asset on an RTX 3050 4 GB: about 2 minutes (TripoSR ~30 s, proj
 - `src/wam3dgen/blender_unity.py`: runs inside Blender: cleanup, smoothing, decimation, unwrap, Cycles bake, material, FBX/GLB export, previews
 - `src/wam3dgen/viewer.py`: local web viewer
 - `src/wam3dgen/showcase.py`: builds the README comparison images in `docs/images/`
+- `src/wam3dgen/unity_sync.py`: copies generated assets from `output/` into `unity-playground/Assets/wam3dgen/`
+- `unity-playground/`: standalone Unity 6 character-testing playground with `com.coplaydev.unity-mcp`, automatic matte/normal-map import, and an interactive turntable/lineup stage
 - `third_party/TripoSR/`: upstream TripoSR, patched in `tsr/models/isosurface.py` (uses PyMCubes, so no CUDA compiler is needed) and `tsr/bake_texture.py` (device fix)

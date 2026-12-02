@@ -35,3 +35,19 @@ third_party/TripoSR/figures/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Unity Playground generated / cache folders & copied assets
+unity-playground/Library/
+unity-playground/Temp/
+unity-playground/Obj/
+unity-playground/Build/
+unity-playground/Builds/
+unity-playground/Logs/
+unity-playground/UserSettings/
+unity-playground/MemoryCaptures/
+unity-playground/.vs/
+unity-playground/*.csproj
+unity-playground/*.sln
+unity-playground/Assets/wam3dgen/
+unity-playground/Assets/wam3dgen.meta
+unity-playground-*.log

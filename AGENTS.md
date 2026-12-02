@@ -22,6 +22,7 @@ uv run wam3dgen "input\dark pendukz.jpg" --height 1.8 --preview  # full pipeline
 uv run wam3dgen input --height 1.8                             # every image in a folder
 uv run wam3dgen-view                                           # browser viewer on :8765
 uv run wam3dgen-showcase dark_pendukz                          # docs/images/<name>_compare.jpg for the README
+uv run wam3dgen-sync                                           # copy output/* into unity-playground/Assets/wam3dgen/
 ```
 
 There is no unit-test suite. **To verify a change, run the pipeline on a real input with `--preview` and look at the four `output/<name>/<name>_preview_*.png` renders** (front, threequarter, side, back). Also check the log lines that start with `[wam3dgen`. `input/` and `output/` are git-ignored.

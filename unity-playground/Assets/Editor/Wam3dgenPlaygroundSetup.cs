@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -26,7 +27,11 @@ public static class Wam3dgenPlaygroundSetup
     {
         EditorApplication.playModeStateChanged += state =>
         {
-            if (state == PlayModeStateChange.ExitingEditMode) AssignAnimators();
+            if (state == PlayModeStateChange.ExitingEditMode)
+            {
+                SyncCharacters();
+                AssignAnimators();
+            }
         };
         EditorApplication.delayCall += () =>
         {
@@ -72,6 +77,88 @@ public static class Wam3dgenPlaygroundSetup
             }
         }
         if (assigned > 0) Debug.Log($"[wam3dgen] Animators assigned to {assigned} rigged character(s).");
+    }
+
+    /// <summary>One wam3dgen character in the scene: prefab instance, matte material, Animator if rigged.</summary>
+    public static GameObject SpawnCharacter(string fbxPath, Transform parent)
+    {
+        GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+        if (prefab == null) return null;
+
+        var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+        instance.name = Path.GetFileNameWithoutExtension(fbxPath);
+        instance.transform.SetParent(parent, false);
+        instance.transform.localPosition = Vector3.zero;
+        instance.transform.localRotation = Quaternion.identity;
+
+        Material mat = Wam3dgenImporter.GetOrCreateMatteMaterial(fbxPath);
+        if (mat != null)
+        {
+            foreach (var r in instance.GetComponentsInChildren<Renderer>(true)) r.sharedMaterial = mat;
+        }
+
+        // Rigged characters (wam3dgen-rig) get real Run/Sprint/Walk/Idle/Attack clips.
+        var ctrl = Wam3dgenImporter.GetOrCreateAnimator(fbxPath);
+        if (ctrl != null)
+        {
+            var animator = instance.GetComponent<Animator>() ?? instance.AddComponent<Animator>();
+            animator.runtimeAnimatorController = ctrl;
+            animator.applyRootMotion = false;
+            animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
+        }
+        return instance;
+    }
+
+    /// <summary>
+    /// Make the open playground scene match Assets/wam3dgen/: add characters that were synced
+    /// after the scene was built, drop entries whose files were deleted. Runs automatically after
+    /// a character imports and when entering Play mode, so new characters show up without
+    /// "Rebuild Playground Scene".
+    /// </summary>
+    [MenuItem("wam3dgen/Sync Characters Into Scene")]
+    public static void SyncCharacters()
+    {
+        if (!AssetDatabase.IsValidFolder(WamRoot)) return;
+        var fbxPaths = AssetDatabase.FindAssets("t:Model", new[] { WamRoot })
+            .Select(AssetDatabase.GUIDToAssetPath)
+            .Where(p => p.EndsWith(".fbx", System.StringComparison.OrdinalIgnoreCase))
+            .Distinct()
+            .ToList();
+
+        foreach (var pg in Object.FindObjectsByType<CharacterPlayground>(FindObjectsSortMode.None))
+        {
+            pg.characters ??= new List<GameObject>();
+            int removed = pg.characters.RemoveAll(c => c == null);
+            var present = new HashSet<string>(pg.characters
+                .Select(c => PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(c))
+                .Where(p => !string.IsNullOrEmpty(p)));
+
+            Transform parent = pg.stageRoot;
+            if (parent == null)
+            {
+                var root = GameObject.Find("Characters") ?? new GameObject("Characters");
+                parent = pg.stageRoot = root.transform;
+            }
+
+            var added = new List<string>();
+            foreach (var path in fbxPaths.Where(p => !present.Contains(p)))
+            {
+                var instance = SpawnCharacter(path, parent);
+                if (instance == null) continue;
+                pg.characters.Add(instance);
+                added.Add(instance.name);
+            }
+
+            if (added.Count > 0 || removed > 0)
+            {
+                EditorUtility.SetDirty(pg);
+                EditorSceneManager.MarkSceneDirty(pg.gameObject.scene);
+                if (!EditorApplication.isPlayingOrWillChangePlaymode) pg.ApplyMode();
+                Debug.Log($"[wam3dgen] Scene synced: added {added.Count} character(s)" +
+                          (added.Count > 0 ? $" ({string.Join(", ", added)})" : "") +
+                          (removed > 0 ? $", removed {removed} missing" : "") + ". Save the scene to keep it.");
+            }
+        }
     }
 
     [MenuItem("wam3dgen/Rebuild Playground Scene")]
@@ -134,33 +221,8 @@ public static class Wam3dgenPlaygroundSetup
                 if (!path.EndsWith(".fbx", System.StringComparison.OrdinalIgnoreCase)) continue;
                 if (!seen.Add(path)) continue;
 
-                GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-                if (prefab == null) continue;
-
-                GameObject instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
-                instance.name = Path.GetFileNameWithoutExtension(path);
-                instance.transform.SetParent(stageRoot.transform, false);
-                instance.transform.localPosition = Vector3.zero;
-                instance.transform.localRotation = Quaternion.identity;
-
-                Material mat = Wam3dgenImporter.GetOrCreateMatteMaterial(path);
-                if (mat != null)
-                {
-                    foreach (var r in instance.GetComponentsInChildren<Renderer>(true))
-                    {
-                        r.sharedMaterial = mat;
-                    }
-                }
-
-                // Rigged characters (wam3dgen-rig) get real Idle/Walk/Attack clips.
-                var ctrl = Wam3dgenImporter.GetOrCreateAnimator(path);
-                if (ctrl != null)
-                {
-                    var animator = instance.GetComponent<Animator>() ?? instance.AddComponent<Animator>();
-                    animator.runtimeAnimatorController = ctrl;
-                    animator.applyRootMotion = false;
-                    animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-                }
+                GameObject instance = SpawnCharacter(path, stageRoot.transform);
+                if (instance == null) continue;
 
                 spawned.Add(instance);
             }

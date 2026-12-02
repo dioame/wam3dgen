@@ -141,6 +141,16 @@ public class Wam3dgenImporter : AssetPostprocessor
     // Rebuild controllers whenever a rigged FBX (re)imports, so clips never go stale.
     private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
     {
+        bool anyModel = imported.Any(p => p.Replace('\\', '/').StartsWith(RootFolder, System.StringComparison.OrdinalIgnoreCase)
+                                          && p.EndsWith(".fbx", System.StringComparison.OrdinalIgnoreCase));
+        if (anyModel)
+        {
+            // New characters appear in the open playground scene without a manual rebuild.
+            EditorApplication.delayCall += () =>
+            {
+                if (!EditorApplication.isPlayingOrWillChangePlaymode) Wam3dgenPlaygroundSetup.SyncCharacters();
+            };
+        }
         var rigged = imported.Where(p => p.Replace('\\', '/').StartsWith(RootFolder, System.StringComparison.OrdinalIgnoreCase)
                                          && p.EndsWith(".fbx", System.StringComparison.OrdinalIgnoreCase)
                                          && HasRig(p)).ToArray();

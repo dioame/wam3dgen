@@ -362,7 +362,7 @@ Mesh2Motion has about 200 CC0 human clips (`walk-relaxed`, `zombie-walk`, `punch
 ### In the included playground (`unity-playground/`)
 
 1. `uv run wam3dgen-sync` copies everything into `unity-playground/Assets/wam3dgen/`.
-2. Open `unity-playground/` in Unity 6. Run **wam3dgen → Rebuild Playground Scene** (once, or after adding characters).
+2. Open `unity-playground/` in Unity 6. The first time, run **wam3dgen → Rebuild Playground Scene**. After that, newly synced characters are added to the open scene automatically (on import and when you press Play, or via **wam3dgen → Sync Characters Into Scene**). Save the scene to keep them.
 3. Press **Play**.
 
 | Key | Action |

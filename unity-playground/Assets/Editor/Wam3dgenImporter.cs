@@ -34,7 +34,7 @@ public class Wam3dgenImporter : AssetPostprocessor
             importer.mipmapEnabled = true;
             importer.maxTextureSize = 4096;
         }
-        else if (lower.EndsWith("_albedo.png"))
+        else if (lower.EndsWith("_albedo.png") || lower.EndsWith("_emission.png"))
         {
             var importer = (TextureImporter)assetImporter;
             importer.textureType = TextureImporterType.Default;
@@ -90,7 +90,7 @@ public class Wam3dgenImporter : AssetPostprocessor
     }
 
     // Bump when import settings change so Unity re-imports existing characters.
-    public override uint GetVersion() => 2;
+    public override uint GetVersion() => 3;
 
     [System.Serializable] private class ClipJson { public string name; public bool loop; }
     [System.Serializable] private class ClipsJson { public ClipJson[] clips; }
@@ -288,13 +288,14 @@ public class Wam3dgenImporter : AssetPostprocessor
 
         var albedo = AssetDatabase.LoadAssetAtPath<Texture2D>($"{dir}/{stem}_albedo.png");
         var normal = AssetDatabase.LoadAssetAtPath<Texture2D>($"{dir}/{stem}_normal.png");
+        var emission = AssetDatabase.LoadAssetAtPath<Texture2D>($"{dir}/{stem}_emission.png");
 
-        ConfigureMatteMaterial(mat, albedo, normal, isUrp);
+        ConfigureMatteMaterial(mat, albedo, normal, isUrp, emission);
         EditorUtility.SetDirty(mat);
         return mat;
     }
 
-    public static void ConfigureMatteMaterial(Material mat, Texture2D albedo, Texture2D normal, bool isUrp)
+    public static void ConfigureMatteMaterial(Material mat, Texture2D albedo, Texture2D normal, bool isUrp, Texture2D emission = null)
     {
         mat.color = Color.white;
 
@@ -331,6 +332,20 @@ public class Wam3dgenImporter : AssetPostprocessor
         {
             mat.SetTexture("_BumpMap", null);
             mat.DisableKeyword("_NORMALMAP");
+        }
+
+        if (emission != null)
+        {
+            mat.SetTexture("_EmissionMap", emission);
+            mat.SetColor("_EmissionColor", Color.white * 2.0f);
+            mat.EnableKeyword("_EMISSION");
+            mat.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
+        }
+        else
+        {
+            mat.SetTexture("_EmissionMap", null);
+            mat.SetColor("_EmissionColor", Color.black);
+            mat.DisableKeyword("_EMISSION");
         }
     }
 }

@@ -35,6 +35,7 @@ def find_asset_files(asset_dir: Path) -> list[Path]:
         asset_dir / f"{name}.fbx",
         asset_dir / f"{name}_albedo.png",
         asset_dir / f"{name}_normal.png",
+        asset_dir / f"{name}_emission.png",
         asset_dir / f"{name}_rig.json",  # marks a rigged character (Idle/Walk/Attack clips)
     ]
     found = [p for p in candidates if p.is_file()]
@@ -45,7 +46,7 @@ def find_asset_files(asset_dir: Path) -> list[Path]:
             return []
         stem = fbxs[0].stem
         found = [fbxs[0]]
-        for suffix in ("_albedo.png", "_normal.png", "_rig.json"):
+        for suffix in ("_albedo.png", "_normal.png", "_emission.png", "_rig.json"):
             tex = asset_dir / f"{stem}{suffix}"
             if tex.is_file():
                 found.append(tex)

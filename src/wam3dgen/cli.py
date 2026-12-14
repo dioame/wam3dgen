@@ -80,6 +80,18 @@ def main(argv: list[str] | None = None) -> None:
     )
     ap.add_argument("--smooth", type=int, default=2, help="smoothing iterations before decimation (0 = off)")
     ap.add_argument(
+        "--sculpt",
+        type=float,
+        default=1.0,
+        help="texture-derived relief strength baked into the normal map (0 = off)",
+    )
+    ap.add_argument(
+        "--micro",
+        type=float,
+        default=1.0,
+        help="procedural micro-detail strength baked into the normal map (0 = off)",
+    )
+    ap.add_argument(
         "--no-rebake",
         action="store_true",
         help="keep TripoSR's UVs; skip the clean re-unwrap and albedo/normal-map bake",
@@ -151,6 +163,8 @@ def main(argv: list[str] | None = None) -> None:
                 "preview": args.preview,
                 "front_axis": args.front,
                 "smooth": args.smooth,
+                "sculpt": args.sculpt,
+                "micro": args.micro,
                 "rebake": not args.no_rebake,
                 "texture_size": args.texture_size,
             }

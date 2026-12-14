@@ -3,11 +3,13 @@
 Invoked as:  blender -b --factory-startup --python export_unity.py -- job.json
 
 Job keys: obj, texture, out_dir, name, height, max_faces, formats, preview, front_axis,
-          smooth, rebake, texture_size
+          smooth, rebake, texture_size, sculpt, micro
 
 With `rebake` (default on) the decimated mesh gets a clean new UV layout and its
 albedo + tangent-space normal map are baked from the full-detail mesh in Cycles
-(GPU when available, else CPU).
+(GPU when available, else CPU). `sculpt` / `micro` (0 = off) add shader bump
+layers to the high mesh before that bake, so painted relief and procedural
+micro-grain land in the normal map (wam_bl.sculpt).
 """
 
 import json
@@ -26,6 +28,7 @@ from mathutils import Matrix, Vector  # noqa: E402
 
 from wam_bl.common import load_job  # noqa: E402
 from wam_bl.common import log as _log  # noqa: E402
+from wam_bl.sculpt import add_detail, detail_params  # noqa: E402
 
 
 def log(msg):
@@ -349,25 +352,57 @@ def export(obj, out_dir, name, formats):
     return paths
 
 
+def _eevee_id():
+    """This Blender build's EEVEE engine identifier, or None."""
+    items = bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items
+    ids = [i.identifier for i in items]
+    return next((i for i in ids if "EEVEE" in i), None)
+
+
 def render_preview(obj, out_png):
-    """Fast Workbench turntable sheet: front, 3/4, side, back."""
+    """Turntable sheet: front, 3/4, side, back.
+
+    EEVEE when available (it honours the baked normal map, so the sculpt relief
+    reads); falls back to flat Workbench otherwise.
+    """
     scene = bpy.context.scene
-    scene.render.engine = "BLENDER_WORKBENCH"
-    scene.display.shading.light = "STUDIO"
-    scene.display.shading.color_type = "TEXTURE"
-    scene.display.shading.show_specular_highlight = False  # material is matte
-    scene.render.resolution_x = scene.render.resolution_y = 512
-    scene.render.film_transparent = False
-    world = bpy.data.worlds.new("W")
-    scene.world = world
     h = obj.dimensions.z
     r = max(obj.dimensions) * 1.6
+    target = Vector((0, 0, h / 2))
+
+    def sun(name, energy, direction):
+        data = bpy.data.lights.new(name, "SUN")
+        data.energy = energy
+        lamp = bpy.data.objects.new(name, data)
+        scene.collection.objects.link(lamp)
+        lamp.rotation_euler = Vector(direction).to_track_quat("-Z", "Y").to_euler()
+        return lamp
+
+    world = bpy.data.worlds.new("W")
+    scene.world = world
+    eevee = _eevee_id()
+    if eevee:
+        scene.render.engine = eevee
+        # Simple key + fill so the relief shadows read on the matte material.
+        sun("Key", 4.0, (-1.0, -0.6, -0.8))  # grazing key so the relief shadows read
+        sun("Fill", 0.8, (0.9, -0.3, -0.4))
+        world.use_nodes = True
+        bg = next(n for n in world.node_tree.nodes if n.type == "BACKGROUND")
+        bg.inputs["Color"].default_value = (0.28, 0.28, 0.28, 1.0)
+        bg.inputs["Strength"].default_value = 0.4
+    else:
+        log("EEVEE unavailable; preview falls back to Workbench (no normal-map relief)")
+        scene.render.engine = "BLENDER_WORKBENCH"
+        scene.display.shading.light = "STUDIO"
+        scene.display.shading.color_type = "TEXTURE"
+        scene.display.shading.show_specular_highlight = False  # material is matte
+    scene.render.resolution_x = scene.render.resolution_y = 512
+    scene.render.film_transparent = False
     cam_data = bpy.data.cameras.new("Cam")
     cam_data.lens = 50
     cam = bpy.data.objects.new("Cam", cam_data)
     scene.collection.objects.link(cam)
     scene.camera = cam
-    target = Vector((0, 0, h / 2))
     shots = []
     base, ext = os.path.splitext(out_png)
     for label, az in (("front", 0), ("threequarter", 45), ("side", 90), ("back", 180)):
@@ -376,7 +411,17 @@ def render_preview(obj, out_png):
         cam.rotation_euler = (target - cam.location).to_track_quat("-Z", "Y").to_euler()
         p = f"{base}_{label}{ext}"
         scene.render.filepath = p
-        bpy.ops.render.render(write_still=True)
+        try:
+            bpy.ops.render.render(write_still=True)
+        except Exception:
+            if not eevee or scene.render.engine == "BLENDER_WORKBENCH":
+                raise
+            log("EEVEE render failed; retrying previews with Workbench")
+            scene.render.engine = "BLENDER_WORKBENCH"
+            scene.display.shading.light = "STUDIO"
+            scene.display.shading.color_type = "TEXTURE"
+            scene.display.shading.show_specular_highlight = False
+            bpy.ops.render.render(write_still=True)
         shots.append(p)
     return shots
 
@@ -399,6 +444,14 @@ def main():
     if rebake:
         high = obj
         make_material(high, job["texture"], name + "_src")
+        sculpt_params = detail_params(
+            max(high.dimensions),
+            sculpt=float(job.get("sculpt", 1.0)),
+            micro=float(job.get("micro", 1.0)),
+        )
+        # Bump layers on the high material's shading normal get transferred to
+        # the low mesh's tangent normal map by the NORMAL bake below.
+        add_detail(high.data.materials[0], sculpt_params)
         obj = duplicate(high, name)
         with Timer("decimate + unwrap"):
             decimate(obj, max_faces)
@@ -409,6 +462,8 @@ def main():
         texture, normal_path = maps["albedo"], maps["normal"]
     else:
         decimate(obj, max_faces)
+        if float(job.get("sculpt", 1.0)) > 0 or float(job.get("micro", 1.0)) > 0:
+            log("Sculpt/micro detail needs a bake (decimation); skipping it")
         texture = os.path.join(job["out_dir"], f"{name}_albedo.png")
         if os.path.abspath(job["texture"]) != os.path.abspath(texture):
             shutil.copy2(job["texture"], texture)  # must sit next to the FBX

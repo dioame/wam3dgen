@@ -122,6 +122,71 @@ Standing on all four legs, legs clearly separated, tail curving away from the bo
 [keep the fixed lines from the master template; STYLE = soft clay toy]
 ```
 
+### Foxes, wolves and other four-legged animals
+
+Furry four-legged animals are harder than a dragon: fur, long thin legs, pointed ears and a big bushy tail are exactly the parts TripoSR melts or fuses. Follow these rules on top of the requirements table:
+
+| Part | Do | Avoid |
+| --- | --- | --- |
+| Fur | Sculpted fur in large, solid clumps, like a carved wooden or clay figure; colour markings painted on, not shown as strands | Fluffy strands, wispy cheek tufts, fur sticking out of the silhouette |
+| Legs | All four legs visible, slightly thicker than real, standing square with a clear gap between front and back legs and between left and right | Mid-stride, legs crossing or hidden behind each other, paws tucked under |
+| Tail | Thick and solid, held out and slightly up, curving away from the body so you can see background between tail and hind legs | Tail wrapped around the body, hanging down against the hind legs, pointing at the camera |
+| Ears | Upright, thick at the base, rounded tips | Thin paper-like ears, folded back flat against the head |
+| Head / mouth | Mouth closed, head level or slightly turned towards the camera, eyes open | Open snarling mouth (teeth and tongue melt), howling with the head thrown back |
+| Body | Side of the body facing the camera with the head towards the front 3/4, so the full length of the body reads | Head-on view (body hidden behind the head), sitting or lying poses |
+| Colour | Clear, large colour areas (orange body, white chest, black socks) | Fine fur patterns, pale grey animals on white (use light grey background or the black-background tip below) |
+
+Suggested `--height` (top of the ears to the paws, standing):
+
+| Animal | `--height` |
+| --- | --- |
+| Fox / fennec | 0.45–0.55 (fennec 0.3) |
+| Wolf | 0.9–1.0 |
+| Large dog / husky | 0.75–0.85 |
+| Big cat (lion, tiger) | 1.1–1.3 |
+| Deer / horse | 1.6–1.8 |
+
+**Fox prompt:**
+
+```text
+A single stylized red fox, slim body with slightly thick sturdy legs, orange-red fur sculpted into large smooth solid clumps, white chest, white cheeks and white tail tip, black lower legs like socks, black-backed upright ears with rounded tips, amber eyes, big thick bushy tail made of a few large solid fur shapes, shown as a complete 3D game asset reference image.
+
+View: three-quarter front view rotated 40 degrees so the side of the body is visible, head turned slightly towards the camera, camera at shoulder height looking down 10 degrees, long telephoto lens with almost no perspective distortion.
+Standing still on all four legs placed square under the body, front legs and hind legs clearly separated with visible gaps between every leg, tail held out behind and slightly raised, curving away from the body with a clear gap above the hind legs, ears upright, mouth closed, eyes open.
+
+[keep the fixed lines from the master template; STYLE = stylized hand-painted game art; add "no fluffy loose fur strands, no whiskers"]
+```
+
+**Wolf prompt:**
+
+```text
+A single stylized grey wolf, strong muscular body, sturdy legs, thick neck ruff, fur sculpted into large solid layered clumps, dark grey back and saddle, light grey sides, cream-white belly, chest, muzzle and inner legs, upright thick ears with rounded tips, yellow eyes, long thick tail held low and away from the body, shown as a complete 3D game asset reference image.
+
+View: three-quarter front view rotated 40 degrees so the side of the body is visible, head level and turned slightly towards the camera, camera at shoulder height looking down 10 degrees, long telephoto lens with almost no perspective distortion.
+Standing alert on all four legs placed square under the body, every leg clearly separated with visible gaps, tail curving away from the hind legs, mouth closed, no teeth showing, eyes open.
+
+[keep the fixed lines from the master template; STYLE = semi-realistic game art, place the grey wolf on a light grey background instead of white; add "no fluffy loose fur strands, no whiskers"]
+```
+
+**Multi-tailed fox (kitsune) prompt:** several tails are the hardest case, because tails that touch fuse into one blob. Keep it to 3–4 tails, fan them out like a hand of cards, and supply a back view.
+
+```text
+A single stylized mythical four-tailed white fox spirit, slim body with sturdy legs, white fur sculpted into large smooth solid clumps, soft red markings on the face, ear tips and tail tips, gold eyes, four thick solid tails, shown as a complete 3D game asset reference image.
+
+View: three-quarter front view rotated 40 degrees, camera at shoulder height looking down 10 degrees, long telephoto lens with almost no perspective distortion.
+Standing on all four legs placed square under the body, every leg clearly separated with visible gaps. The four tails rise from the base of the spine and fan out upwards and backwards like an open hand of cards, each tail clearly separated from the others with background visible between them, none touching the body or the hind legs. Ears upright, mouth closed, eyes open.
+
+[keep the fixed lines from the master template; STYLE = soft clay toy; use a light grey background for a white fox; no glow, no flames, no spirit fire]
+```
+
+Tips for animals:
+
+- Always make a matching back view (`<name>_back.png`) and, for wolves and foxes, a side profile (`<name>_side.png`): the long flank is what TripoSR blurs most.
+- Dark animals (black wolf, black fox): use a uniform near-black studio background; wam3dgen mattes it directly so dark legs and tails are not cut away.
+- If legs come out fused, reply to Gemini: *"Same image, but spread the legs so there is a clear gap between every leg."* If the tail is fused to the body: *"Same image, but hold the tail out and up, away from the hind legs."*
+- If thin ears or legs melt, rerun with `--mc-resolution 320 --smooth 1`.
+- `wam3dgen-rig` and Mixamo rig humanoids only, so skip them for four-legged animals. Rig the static mesh in Blender (Rigify has a quadruped preset) or with a Unity quadruped rig asset, and import it in Unity with **Rig → Animation Type: Generic**.
+
 ### Vehicle / building
 
 ```text

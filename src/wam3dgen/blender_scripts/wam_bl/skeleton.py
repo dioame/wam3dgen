@@ -6,7 +6,9 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+from .cape import detect_cape_bones
 from .common import log, mesh_vertices
+from .wings import detect_wing_bones
 
 M2M_ORDER = [  # parent before child; Mesh2Motion "human" names, fingers omitted
     "pelvis",
@@ -83,7 +85,7 @@ def to_m2m_skeleton(P, H, x0):
     return Q, parents, connected
 
 
-def build_armature(J, name, style="m2m"):
+def build_armature(J, name, style="m2m", V=None, wings="auto", cape=False):
     H, x0, y = J["H"], J["x0"], J["leg_y"]
     hip_z, neck, sh_z = J["hip_z"], J["neck"], J["sh_z"]
     P = {}
@@ -152,6 +154,35 @@ def build_armature(J, name, style="m2m"):
     }
     if style == "m2m":
         P, parents, connected = to_m2m_skeleton(P, H, x0)
+
+    # Auto-detect (or force) wing joints for winged characters (e.g. Manananggal, winged bosses).
+    if wings != "off" and V is not None:
+        wing_bones = detect_wing_bones(V, J)
+        if wing_bones is not None:
+            wing_parent = "spine_03" if style == "m2m" else "chest"
+            for bname, (h_pt, t_pt) in wing_bones.items():
+                P[bname] = (Vector(h_pt), Vector(t_pt))
+            for s in ("l", "r"):
+                parents[f"wing_{s}_01"] = wing_parent
+                parents[f"wing_{s}_02"] = f"wing_{s}_01"
+                connected.add(f"wing_{s}_02")
+            log(f"Added wing joints: {', '.join(wing_bones.keys())} (parent: {wing_parent})")
+
+    # Opt-in cape chains down the back (cloth fused into the body mesh).
+    if cape and V is not None:
+        cape_bones = detect_cape_bones(V, J)
+        if cape_bones is None:
+            log("WARNING: --cape given but no cape detected (nothing hangs behind the legs)")
+        else:
+            cape_parent = "spine_03" if style == "m2m" else "chest"
+            for bname, (h_pt, t_pt) in cape_bones.items():
+                P[bname] = (Vector(h_pt), Vector(t_pt))
+            for bname in cape_bones:
+                _c, _s = bname.split("_")[1:]
+                parents[bname] = cape_parent if _s == "1" else f"cape_{_c}_{int(_s) - 1}"
+                if _s != "1":
+                    connected.add(bname)
+            log(f"Added cape joints: {len(cape_bones)} bones (parent: {cape_parent})")
 
     arm_data = bpy.data.armatures.new(f"{name}_Armature")
     arm = bpy.data.objects.new("Armature", arm_data)

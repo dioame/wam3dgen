@@ -6,6 +6,7 @@ import numpy as np
 from mathutils import Vector
 
 from .common import log
+from .limbs import snap_knee_depth
 
 
 def core_width(V, z0, z1, x0, binw):
@@ -118,6 +119,13 @@ def apply_keypoints(J, V, kp):
             # Hip-height depth is skewed by bags, capes and tails; the ankles aren't.
             y = J["leg_y"]
         pts[name] = Vector((x, y, z))
+    for side in "LR":
+        if all(f"{j}.{side}" in pts for j in ("knee", "hip", "ankle")):
+            k, h, a = pts[f"knee.{side}"], pts[f"hip.{side}"], pts[f"ankle.{side}"]
+            y = snap_knee_depth(h.y, h.z, k.y, k.z, a.y, a.z, H)
+            if abs(y - k.y) > 0.01 * H:
+                log(f"knee.{side} depth snapped {k.y:+.3f} -> {y:+.3f} m (cape/skirt behind the legs)")
+                pts[f"knee.{side}"] = Vector((k.x, y, k.z))
     need = ("hip.L", "hip.R", "shoulder.L", "shoulder.R")
     if not all(n in pts for n in need):
         log(f"pose: only {len(pts)} confident joints, using shape estimates")

@@ -98,6 +98,7 @@ Wam3dgenImporter.cs → Generic rig, looping clips, ranger_Animator.controller
 | `preview` | bool | Render four preview PNGs |
 | `front_axis` | str | `+x` / `-x` / `+y` / `-y`: raw axis the object faces |
 | `smooth`, `rebake`, `texture_size` | int, bool, int | Clean-up and bake options |
+| `sculpt`, `micro` | float, float | Bump-layer strengths baked into the normal map (0 = off; needs `rebake`) |
 
 Writes `<name>_result.json`: `{"fbx": path, "glb": path, "blend": path, "preview": [paths]}`.
 
@@ -107,7 +108,7 @@ Writes `<name>_result.json`: `{"fbx": path, "glb": path, "blend": path, "preview
 | --- | --- | --- |
 | `render_front` | `blend`, `name`, `front_png`, `front_json` | Level orthographic front render; `front.json` = `{H, ortho_scale, res, cx, cz}` for exact pixel → world |
 | `export_fbx` | `blend`, `out_dir`, `name` | Re-export an already-rigged `.blend` (quick fixes, experiments) |
-| *(none)* | `blend`, `out_dir`, `name`, `formats`, `debug_dir`, `front_json`, `keypoints` (or null), `anim` (`mesh2motion` / `procedural`), `m2m_dir`, `run_clip` | Full rig + clips + export |
+| *(none)* | `blend`, `out_dir`, `name`, `formats`, `debug_dir`, `front_json`, `keypoints` (or null), `anim` (`mesh2motion` / `procedural`), `m2m_dir`, `run_clip`, `cape` (bool) | Full rig + clips + export |
 
 ### `keypoints.json` (from `pose_detect.py`)
 

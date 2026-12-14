@@ -217,6 +217,8 @@ uv run wam3dgen input --height 0.3 --unity-project "C:\Unity\MyGame"
 | `--max-faces` | 20000 | Decimation target (0 = keep all, which also skips the re-bake) |
 | `--texture-size` | 2048 | Final albedo / normal map size. TripoSR's own bake is capped at 1024 to fit 4 GB |
 | `--smooth` | 2 | Smoothing iterations before decimating (0 = off) |
+| `--sculpt` | 1.0 | Texture-derived relief baked into the normal map — painted seams/stitches read as surface detail (0 = off) |
+| `--micro` | 1.0 | Procedural micro-grain baked into the normal map (0 = off) |
 | `--no-project` | off | Skip painting the source image on (TripoSR colours only, which are blurry) |
 | `--no-rebake` | off | Keep TripoSR's UVs; skip the clean re-unwrap and the albedo/normal bake. Faster |
 | `--strip-thin` | 0 | Remove strokes thinner than ~2×PX from the cut-out (outlines, web/scribble overlays). Also removes genuinely thin parts, so use only when needed (2 is a good start) |
@@ -243,6 +245,7 @@ uv run wam3dgen-rig dark_pendukz --run-clip sprint           # use Mesh2Motion's
 | `names` | – | Asset names (folders in `output/`) |
 | `--anim` | mesh2motion | `mesh2motion` (CC0 clips, retargeted) or `procedural` (simple built-in clips) |
 | `--run-clip` | jog | Mesh2Motion clip used for **Run** (any file in `third_party/mesh2motion/human/`) |
+| `--cape` | off | Add cape bone chains down the back, blend cloth weights onto them and keyframe secondary sway into every clip (characters with a cape/cloak) |
 | `--no-pose` | off | Skip MediaPipe; place joints from the mesh shape only |
 | `--formats` | fbx,glb | Formats to re-export |
 | `--unity-project` | – | Copy the rigged results into a Unity project |
@@ -279,9 +282,10 @@ uv run wam3dgen-rig dark_pendukz --run-clip sprint           # use Mesh2Motion's
  ───────────────── Blender, headless ───────────────────────────────────────────────
  5. CLEAN          weld seams, drop floating fragments, Laplacian smooth
  6. LOW-POLY       decimate to 20k faces, fresh UV unwrap (large clean islands)
- 7. BAKE           Cycles bakes high-poly → low-poly: albedo + tangent normal map
+ 7. BAKE           sculpt/micro bump layers on the high mesh, then Cycles bakes
+                   high-poly → low-poly: albedo + tangent normal map
  8. EXPORT         scale to --height, origin at feet, matte material (roughness 1)
-                   → FBX + GLB + .blend + preview renders     (blender_unity.py)
+                   → FBX + GLB + .blend + EEVEE preview renders (blender_unity.py)
                    ▼
  9. UNITY          optional copy into <project>/Assets/wam3dgen/<name>/
  ───────────────── optional, characters: wam3dgen-rig <name> ──────────────────────

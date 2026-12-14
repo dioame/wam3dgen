@@ -2,7 +2,8 @@
 
 Invoked as:  blender -b --factory-startup --python rig_animate.py -- job.json
 
-Job keys: blend, out_dir, name, formats, debug_dir
+Job keys: blend, out_dir, name, formats, debug_dir, front_json, keypoints, anim,
+          m2m_dir, run_clip, wings, cape
 
 Works on the finished `<name>.blend` from blender_unity.py: one mesh named
 <name>, metres, Z up, facing -Y (Unity +Z), feet on Z=0.
@@ -29,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bpy  # noqa: E402
 from mathutils import Matrix  # noqa: E402
 
+from wam_bl.cape import animate_cape, apply_cape, render_cape_weights  # noqa: E402
 from wam_bl.common import FPS, load_job, log, mesh_vertices  # noqa: E402
 from wam_bl.joints import apply_keypoints, estimate_joints, pixels_to_world  # noqa: E402
 from wam_bl.mesh2motion import build_m2m_clips, walk_speed_per_height  # noqa: E402
@@ -36,6 +38,7 @@ from wam_bl.procedural import build_clips  # noqa: E402
 from wam_bl.render import debug_renders, render_front  # noqa: E402
 from wam_bl.rig_export import export  # noqa: E402
 from wam_bl.skeleton import build_armature, skin  # noqa: E402
+from wam_bl.wings import animate_wings  # noqa: E402
 
 
 def main():
@@ -106,13 +109,24 @@ def main():
     if anim == "mesh2motion" and not (m2m_dir and os.path.isfile(os.path.join(m2m_dir, "walk.glb"))):
         log("Mesh2Motion clips not found, falling back to procedural animation")
         anim = "procedural"
-    arm, P = build_armature(J, name, style="m2m" if anim == "mesh2motion" else "wam")
+    arm, P = build_armature(
+        J,
+        name,
+        style="m2m" if anim == "mesh2motion" else "wam",
+        V=V,
+        wings=job.get("wings", "auto"),
+        cape=job.get("cape", False),
+    )
     skin(mesh, arm)
+    if any(b.name.startswith("cape_") for b in arm.data.bones):
+        apply_cape(mesh, arm, J)
     clips = (
         build_m2m_clips(arm, J["H"], m2m_dir, job.get("run_clip", "jog"))
         if anim == "mesh2motion"
         else build_clips(arm, J["H"])
     )
+    animate_wings(arm, clips)
+    animate_cape(arm, clips)
     wsph = walk_speed_per_height(arm, J["H"], "Walk")
     log(f"Walk natural speed {wsph * J['H']:.2f} m/s ({wsph:.2f} heights/s)")
     speeds = {}
@@ -122,6 +136,7 @@ def main():
             log(f"{gait} natural speed {speeds[gait] * J['H']:.2f} m/s ({speeds[gait]:.2f} heights/s)")
     arm.animation_data.action = bpy.data.actions["Idle"]
     shots = debug_renders(arm, mesh, P, J["H"], job["debug_dir"], name)
+    shots += render_cape_weights(mesh, arm, J["H"], job["debug_dir"], name)
     paths = export(arm, mesh, job["out_dir"], name, job.get("formats", ["fbx", "glb"]))
 
     info = {
@@ -134,6 +149,7 @@ def main():
         "sprint_speed_per_height": speeds.get("Sprint", 0.0),
         "clips": [{"name": n, "frames": f, "seconds": f / FPS, "loop": lp} for n, (f, lp) in clips.items()],
         "bones": [b.name for b in arm.data.bones],
+        "cape_bones": [b.name for b in arm.data.bones if b.name.startswith("cape_")],
         "files": paths,
         "debug": shots,
     }

@@ -50,7 +50,10 @@ def detect_pose(front_png: Path, out_json: Path) -> bool:
             print(line)
     if proc.returncode != 0 or not out_json.is_file():
         log("pose detection unavailable, using shape estimates")
-        print(proc.stderr[-1500:])
+        try:
+            print(proc.stderr[-1500:])
+        except UnicodeEncodeError:  # cp1252 console can't print uv's box-drawing errors
+            print(proc.stderr[-1500:].encode("ascii", "replace").decode())
         return False
     return True
 
@@ -63,6 +66,7 @@ def run_rig(
     use_pose: bool = True,
     anim: str = "mesh2motion",
     run_clip: str = "jog",
+    cape: bool = False,
 ) -> dict:
     blend = out_dir / f"{name}.blend"
     if not blend.is_file():
@@ -97,6 +101,7 @@ def run_rig(
         "anim": anim,
         "m2m_dir": str(MESH2MOTION_HUMAN),
         "run_clip": run_clip,
+        "cape": cape,
     }
     run_script(blender, RIG_SCRIPT, job, work / "job_rig.json")
     info = json.loads((out_dir / f"{name}_rig.json").read_text(encoding="utf-8"))
@@ -139,6 +144,11 @@ def main(argv: list[str] | None = None) -> None:
         default="jog",
         help="Mesh2Motion clip used for Run (third_party/mesh2motion/human/<name>.glb): jog or sprint",
     )
+    ap.add_argument(
+        "--cape",
+        action="store_true",
+        help="add cape bone chains down the back and blend cloth weights onto them (characters with a cape/cloak)",
+    )
     ap.add_argument("--no-pose", action="store_true", help="skip MediaPipe; place joints from the mesh shape only")
     ap.add_argument("--blender", help="path to blender.exe")
     args = ap.parse_args(argv)
@@ -151,7 +161,14 @@ def main(argv: list[str] | None = None) -> None:
         print(f"\n=== rig {name}")
         try:
             info = run_rig(
-                blender, out_dir, name, formats, use_pose=not args.no_pose, anim=args.anim, run_clip=args.run_clip
+                blender,
+                out_dir,
+                name,
+                formats,
+                use_pose=not args.no_pose,
+                anim=args.anim,
+                run_clip=args.run_clip,
+                cape=args.cape,
             )
             if args.unity_project:
                 files = [Path(info["files"]["fbx"])] if "fbx" in info["files"] else []
